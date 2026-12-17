@@ -104,15 +104,15 @@ static UIView *WGPSearchRoot(UIView *bar) {
         if (!WGPFieldSize(f, bar, YES)) return nil;
         return WGPSearchBoxForField(f, bar);
     }
-    // Prefer _searchBox / _searchBoxContainer which enclose both magnifier and textField.
-    const char *ivars[] = {"_searchBox", "_searchBoxContainer", "_textField", "_textView"};
+    // Prefer _searchBoxContainer (wraps magnifier + textField + background color), then _searchBox.
+    const char *ivars[] = {"_searchBoxContainer", "_searchBox", "_textField", "_textView"};
     for (size_t i = 0; i < sizeof(ivars) / sizeof(ivars[0]); i++) {
         UIView *box = WGPIvarView(bar, ivars[i]);
         if (!WGPFieldSize(box, bar, YES)) continue;
         if (box.bounds.size.height > 56) continue;
         return [box isKindOfClass:UITextField.class] ? WGPSearchBoxForField(box, bar) : box;
     }
-    for (NSString *key in @[@"searchBox", @"searchBoxContainer", @"textField", @"textView"]) {
+    for (NSString *key in @[@"searchBoxContainer", @"searchBox", @"textField", @"textView"]) {
         UIView *box = WGPChild(bar, key);
         if (!WGPFieldSize(box, bar, YES)) continue;
         if (box.bounds.size.height > 56) continue;
@@ -493,13 +493,14 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
         *radius = MIN(rect->size.width, rect->size.height) / 2;
         return;
     }
-    CGFloat dx = 2, dy = 2;
+    CGFloat dx = (role == WGPChat || role == WGPComment) ? 1 : 2;
+    CGFloat dy = (role == WGPChat || role == WGPComment) ? 0 : 2;
     *rect = CGRectInset(*rect, -dx, -dy);
     CGFloat maxR = MIN(rect->size.width, rect->size.height) / 2;
     if (role == WGPSearch) {
         *radius = maxR;
     } else if (role == WGPChat || role == WGPComment) {
-        *radius = MIN(MAX(*radius + 2, 18), maxR);
+        *radius = MIN(MAX(*radius, 14), maxR);
     } else {
         *radius = MIN(MAX(*radius + 2, 14), maxR);
     }
@@ -679,7 +680,21 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         if (menuBg) {
             WGPClearSkin(b, menuBg);
             if ([menuBg isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)menuBg);
-            WGPFadeLeaf(b, menuBg);
+            if (menuBg.layer.shadowOpacity > 0) menuBg.layer.shadowOpacity = 0;
+            // Never set m_viewBg.alpha = 0 when it encloses m_viewContent (host),
+            // otherwise the entire + dropdown menu vanishes right after opening!
+            if (![host isDescendantOfView:menuBg]) {
+                WGPFadeLeaf(b, menuBg);
+            } else {
+                for (UIView *sub in menuBg.subviews) {
+                    if (sub == host || [host isDescendantOfView:sub] || [sub isKindOfClass:WGPPlatter.class]) continue;
+                    if ([sub isKindOfClass:UIImageView.class]) {
+                        WGPClearImage(b, (UIImageView *)sub);
+                        WGPClearSkin(b, sub);
+                        WGPFadeLeaf(b, sub);
+                    }
+                }
+            }
         }
         if (host.layer.shadowOpacity > 0) host.layer.shadowOpacity = 0;
         UIView *opBkg = WGPIvarView(owner, "m_bkgImageView");
@@ -721,17 +736,23 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             WGPFadeLeaf(b, inputBg);
         }
         WGPClearSubtreeSkins(b, host, host, 3);
-        UIView *sup = host.superview;
-        if (sup && sup != owner && WGPCoversField(sup, host)) {
-            WGPClearSkin(b, sup);
-            for (UIView *sib in sup.subviews) {
-                if (sib == host || [sib isKindOfClass:UIControl.class] || [sib isKindOfClass:WGPPlatter.class]) continue;
-                if ([sib isKindOfClass:UIImageView.class] && WGPCoversField(sib, host)) {
-                    WGPClearImage(b, (UIImageView *)sib);
-                    WGPClearSkin(b, sib);
-                    WGPFadeLeaf(b, sib);
-                } else if (!sib.subviews.count && WGPCoversField(sib, host)) {
-                    WGPClearSkin(b, sib);
+        // Clear compact card/wrapper gray background behind MMGrowTextView (e.g. remark/memo fields).
+        UIView *anc = host.superview;
+        for (int up = 0; up < 2 && anc && anc != owner && ![anc isKindOfClass:UIScrollView.class] &&
+             ![anc isKindOfClass:UITableViewCell.class] && ![anc isKindOfClass:UIWindow.class]; up++, anc = anc.superview) {
+            CGSize as = anc.bounds.size, hs = host.bounds.size;
+            if (as.height < 180 && as.height <= hs.height + 28 && as.width <= hs.width + 56) {
+                WGPClearSkin(b, anc);
+                for (UIView *sib in anc.subviews) {
+                    if (sib == host || [host isDescendantOfView:sib] || [sib isKindOfClass:UIControl.class] ||
+                        [sib isKindOfClass:UILabel.class] || [sib isKindOfClass:WGPPlatter.class]) continue;
+                    if ([sib isKindOfClass:UIImageView.class] && WGPCoversField(sib, host)) {
+                        WGPClearImage(b, (UIImageView *)sib);
+                        WGPClearSkin(b, sib);
+                        WGPFadeLeaf(b, sib);
+                    } else if (!sib.subviews.count && WGPCoversField(sib, host)) {
+                        WGPClearSkin(b, sib);
+                    }
                 }
             }
         }
@@ -739,6 +760,10 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
     if (role == WGPSearch) {
         // Clear owner (bar itself), _searchBox, _searchBoxContainer and every ancestor up to owner.
         WGPClearSkin(b, owner);
+        SEL boxColorSel = NSSelectorFromString(@"setSearchBoxContainerColor:");
+        if ([owner respondsToSelector:boxColorSel]) {
+            ((void (*)(id,SEL,id))objc_msgSend)(owner, boxColorSel, UIColor.clearColor);
+        }
         UIView *boxContainer = WGPIvarView(owner, "_searchBoxContainer");
         if (boxContainer) WGPClearSkin(b, boxContainer);
         UIView *searchBox = WGPIvarView(owner, "_searchBox");
@@ -753,6 +778,15 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             WGPClearSkin(b, innerTf);
             if ([innerTf isKindOfClass:UITextField.class]) {
                 ((UITextField *)innerTf).borderStyle = UITextBorderStyleNone;
+                ((UITextField *)innerTf).background = nil;
+            }
+            for (UIView *sub in innerTf.subviews) {
+                NSString *n = NSStringFromClass(sub.class);
+                if ([n containsString:@"Background"] || [n containsString:@"Backdrop"]) {
+                    WGPClearSkin(b, sub);
+                    if ([sub isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)sub);
+                    WGPFadeLeaf(b, sub);
+                }
             }
         }
         WGPClearSubtreeSkins(b, host, host, 3);
@@ -769,7 +803,7 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
                     (!cand.subviews.count && [cand isKindOfClass:UIImageView.class])) {
                     WGPClearSkin(b, cand);
                     if ([cand isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)cand);
-                    if (!cand.subviews.count) WGPFadeLeaf(b, cand);
+                    WGPFadeLeaf(b, cand);
                 }
             }
         }
