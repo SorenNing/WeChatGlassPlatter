@@ -15,8 +15,8 @@ typedef NS_ENUM(NSUInteger, WGPRole) {
 };
 typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned };
 
-// One persistent, non-interactive surface per missing background. The rim
-// stays outside the clipped body. Its owner, never the window, controls lifetime.
+// One persistent, non-interactive surface per target. The rim stays outside
+// the clipped body. Its owner, never the window, controls lifetime.
 @interface WGPPlatter : UIView
 @property(nonatomic,strong) UIVisualEffectView *body;
 @property(nonatomic,weak) UIView *owner;
@@ -51,20 +51,25 @@ static char kBinding, kClaim, kBusy;
 
 @interface WGPBinding : NSObject
 @property(nonatomic,weak) UIView *host;
+@property(nonatomic,weak) UIView *nativeHost;
 @property(nonatomic) WGPSlot slot;
 @property(nonatomic,strong) UIBlurEffect *original;
 @property(nonatomic,strong) UIBlurEffect *applied;
 @property(nonatomic,strong) WGPGlass *glass;
 @property(nonatomic,strong) WGPPlatter *platter;
-@property(nonatomic,strong) UIColor *savedColor;
+@property(nonatomic,strong) NSMapTable<UIView *, UIColor *> *fills;
+@property(nonatomic,strong) NSMapTable<UIView *, NSNumber *> *borders;
+@property(nonatomic,strong) NSMapTable<UIImageView *, UIImage *> *images;
 @property(nonatomic,strong) NSMapTable<UIView *, NSNumber *> *faded;
-@property(nonatomic) BOOL clearedColor;
+@property(nonatomic,strong) UIBackgroundConfiguration *savedButtonBackground;
+@property(nonatomic) BOOL clearedConfigBackground;
+@property(nonatomic) BOOL nativeCleared;
 @property(nonatomic) UIUserInterfaceStyle style;
 @end
 @implementation WGPBinding
 @end
 
-// A carrier can also be discovered through a nested, hooked button. Do not
+// A carrier can also be discovered through a nested, hooked view. Do not
 // make it a second owner or retain ancestors from a child view.
 @interface WGPClaim : NSObject
 @property(nonatomic,weak) WGPBinding *binding;
@@ -157,26 +162,6 @@ static void WGPWrite(UIView *host, WGPSlot slot, UIBlurEffect *effect) {
     }
 }
 
-static void WGPRelease(UIView *owner, WGPBinding *b) {
-    if (!b) return;
-    UIView *v = b.host;
-    [b.glass detach];
-    b.platter.owner = nil;
-    [b.platter removeFromSuperview];
-    for (UIView *item in b.faded.keyEnumerator) {
-        if (item.alpha == 0) item.alpha = [b.faded objectForKey:item].doubleValue;
-    }
-    if (b.clearedColor && WGPEqual(v.backgroundColor,UIColor.clearColor)) v.backgroundColor = b.savedColor;
-    WGPClaim *claim = objc_getAssociatedObject(v, &kClaim);
-    if (v && claim.binding == b) {
-        if (b.slot != WGPOwned && b.applied && WGPEqual(WGPRead(v,b.slot), b.applied) && !WGPEqual(b.original,b.applied)) {
-            WGPWrite(v, b.slot, b.original);
-        }
-        objc_setAssociatedObject(v, &kClaim, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    objc_setAssociatedObject(owner, &kBinding, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
 static BOOL WGPFrameMatches(UIView *v, UIView *root) {
     CGRect a = [v convertRect:v.bounds toView:root], b = root.bounds;
     CGFloat w = b.size.width, h = b.size.height;
@@ -185,6 +170,27 @@ static BOOL WGPFrameMatches(UIView *v, UIView *root) {
            a.size.height >= h * 0.52 && a.size.height <= h + 12 &&
            fabs(CGRectGetMidX(a) - CGRectGetMidX(b)) <= MAX(8, w * 0.12) &&
            fabs(CGRectGetMidY(a) - CGRectGetMidY(b)) <= MAX(8, h * 0.18);
+}
+
+#include "Platter.inc"
+
+static void WGPRelease(UIView *owner, WGPBinding *b) {
+    if (!b) return;
+    UIView *v = b.host;
+    [b.glass detach];
+    b.platter.owner = nil;
+    [b.platter removeFromSuperview];
+    WGPRestoreBackgrounds(b);
+    WGPRestoreNative(b);
+    WGPClaim *claim = objc_getAssociatedObject(v, &kClaim);
+    if (v && claim.binding == b) {
+        if (!b.nativeCleared && b.slot != WGPOwned && b.applied &&
+            WGPEqual(WGPRead(v, b.slot), b.applied) && !WGPEqual(b.original, b.applied)) {
+            WGPWrite(v, b.slot, b.original);
+        }
+        objc_setAssociatedObject(v, &kClaim, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    objc_setAssociatedObject(owner, &kBinding, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // Never search the window or arbitrary descendants. Outside an explicit getter,
@@ -238,7 +244,9 @@ static BOOL WGPValidSurface(UIView *v, WGPRole role) {
     }
 }
 
-static UIView *WGPResolve(UIView *v, WGPRole role, WGPSlot *slot) {
+static UIView *WGPResolve(UIView *v, WGPRole role, WGPSlot *slot, UIView **nativeOut) {
+    *nativeOut = nil;
+    *slot = WGPOwned;
     UIView *root = nil;
     switch (role) {
         case WGPBar:
@@ -254,68 +262,60 @@ static UIView *WGPResolve(UIView *v, WGPRole role, WGPSlot *slot) {
             break;
         case WGPButton:
             if ([v isKindOfClass:UIButton.class] && ((UIButton *)v).configuration) {
-                if (WGPRead(v,WGPConfig)) { *slot = WGPConfig; return v; }
                 if (((UIButton *)v).configuration.background.customView) return nil;
+                if (WGPRead(v,WGPConfig)) { *slot = WGPConfig; *nativeOut = v; }
             }
-            root = WGPIs(v,@"ChatBotBlurButton") ? WGPChild(v,@"blurView") : nil;
-            root = root ?: v;
+            root = v;
             break;
         case WGPSearch:
-            root = [v isKindOfClass:UISearchBar.class] ? WGPChild(v,@"getTextField") : WGPChild(v,@"textField");
-            if (!root && [v isKindOfClass:UISearchBar.class]) root = WGPChild(v,@"searchTextField");
+            root = WGPSearchRoot(v);
             break;
         case WGPChat:
-            root = WGPChild(v,@"toolView");
-            if (!root) root = WGPChild(v,@"inputBackgroundImageView");
+            root = WGPIs(v,@"MMGrowTextView") ? v : WGPEditorForTool(v);
             break;
-        case WGPAnchored: root = WGPChild(v,@"menuBackdropView"); break;
+        case WGPComment:
+            root = WGPEditorForTool(v) ?: v;
+            break;
+        case WGPAnchored: root = WGPChild(v,@"menuBackdropView") ?: v; break;
         case WGPScrollSheet: root = WGPChild(v,@"containerView"); break;
         case WGPPageSheet: root = WGPChild(v,@"containerBgView"); break;
         case WGPMenu: root = WGPChild(v,@"menuItemContainerView") ?: v; break;
-        case WGPPanel: case WGPComment: root = v; break;
+        case WGPPanel: root = v; break;
     }
-    if (!root && (role == WGPChat || role == WGPSearch)) root = v;
     if (!WGPValidSurface(root,role)) return nil;
-    BOOL ambiguous = NO;
-    UIView *found = WGPFind(root,&ambiguous);
-    if (!found && !ambiguous && (role == WGPMenu || role == WGPBar) && root != v)
-        found = WGPFind(v,&ambiguous);
-    if (ambiguous) return nil;
-    if (found && WGPAvailable(found)) {
-        *slot = WGPRead(found,WGPArray) ? WGPArray : WGPDirect;
-        return found;
+    if (!*nativeOut) {
+        BOOL ambiguous = NO;
+        UIView *found = (role == WGPButton && WGPIs(v,@"ChatBotBlurButton")) ? WGPChild(v,@"blurView") : nil;
+        if (!found) found = WGPFind(root,&ambiguous);
+        if (!found && !ambiguous && (role == WGPMenu || role == WGPBar) && root != v)
+            found = WGPFind(v,&ambiguous);
+        if (ambiguous && role == WGPBar) return nil;
+        if (found && WGPAvailable(found) && [found isKindOfClass:UIVisualEffectView.class]) {
+            *slot = WGPRead(found,WGPArray) ? WGPArray : WGPDirect;
+            *nativeOut = found;
+        }
     }
-    // An empty visual-effect carrier accepts the material directly. Never add
-    // arbitrary subviews to UIVisualEffectView or disturb a vibrancy chain.
-    if ([root isKindOfClass:UIVisualEffectView.class]) {
-        UIVisualEffectView *e = (UIVisualEffectView *)root;
-        if (e.effect || ([e respondsToSelector:@selector(backgroundEffects)] && e.backgroundEffects.count)) return nil;
-        *slot = WGPDirect;
-    } else *slot = WGPOwned;
+    if (role == WGPBar) {
+        if (*nativeOut) return *nativeOut;
+        if ([root isKindOfClass:UIVisualEffectView.class]) {
+            UIVisualEffectView *e = (UIVisualEffectView *)root;
+            if (e.effect || ([e respondsToSelector:@selector(backgroundEffects)] && e.backgroundEffects.count)) return nil;
+            *slot = WGPDirect;
+        }
+    }
     return root;
 }
 
-// The effect carrier defines the visual size, not the enclosing tap target.
+// Used for full-bleed navigation bar carriers that replace native blur in-place.
 static void WGPDraw(WGPBinding *b) {
     UIView *v = b.host;
     CGRect rect = v.bounds;
     CGFloat r = v.layer.cornerRadius;
-    if (b.slot == WGPConfig) {
-        UIBackgroundConfiguration *bg = ((UIButton *)v).configuration.background;
-        NSDirectionalEdgeInsets d = bg.backgroundInsets;
-        BOOL rtl = v.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-        rect = UIEdgeInsetsInsetRect(rect,UIEdgeInsetsMake(d.top,rtl ? d.trailing : d.leading,
-                                                          d.bottom,rtl ? d.leading : d.trailing));
-        r = bg.cornerRadius;
-        if (((UIButton *)v).configuration.cornerStyle == UIButtonConfigurationCornerStyleCapsule)
-            r = MIN(rect.size.width,rect.size.height)/2;
-    } else if (r <= 0 && v.superview.clipsToBounds && CGRectEqualToRect(v.frame,v.superview.bounds)) {
+    if (r <= 0 && v.superview.clipsToBounds && CGRectEqualToRect(v.frame,v.superview.bounds)) {
         r = v.superview.layer.cornerRadius;
     }
     [b.glass drawOn:v rect:rect radius:r];
 }
-
-#include "Platter.inc"
 
 static BOOL WGPBarItemEligible(UIView *v) {
     BOOL bar = NO;
@@ -333,31 +333,38 @@ static BOOL WGPBarItemEligible(UIView *v) {
 
 static void WGPRefresh(UIView *owner, WGPRole role) {
     WGPBinding *b = objc_getAssociatedObject(owner,&kBinding);
-    // Keep the binding through a navigation snapshot, zero-size pass, or temporary detach.
     if (!owner.window) return;
+    if (owner.hidden || owner.alpha < 0.01) {
+        if (b.platter) b.platter.hidden = YES;
+        return;
+    }
     if (!WGPAvailable(owner) || (role == WGPButton && WGPIs(owner,@"_UIButtonBarButton") && !WGPBarItemEligible(owner))) {
         WGPRelease(owner,b); return;
     }
     if (!WGPGeometry(owner)) return;
-    WGPSlot slot = WGPDirect;
-    UIView *host = WGPResolve(owner,role,&slot);
+    WGPSlot slot = WGPOwned;
+    UIView *nativeHost = nil;
+    UIView *host = WGPResolve(owner,role,&slot,&nativeHost);
     if (!host && b && b.host && [b.host isDescendantOfView:owner] && WGPAvailable(b.host) && !WGPGeometry(b.host)) return;
-    if (b && (!host || b.host != host || b.slot != slot)) {
+    if (b && (!host || b.host != host || b.slot != slot || b.nativeHost != nativeHost)) {
         WGPRelease(owner,b); b = nil;
     }
     if (!host) return;
     WGPClaim *claim = objc_getAssociatedObject(host,&kClaim);
     if (claim.binding && claim.binding != b) return;
-    UIBlurEffect *current = WGPRead(host,slot);
-    if (!current && slot != WGPOwned && slot != WGPDirect) { WGPRelease(owner,b); return; }
     if (!b) {
-        b = [WGPBinding new]; b.host = host; b.slot = slot;
+        b = [WGPBinding new]; b.host = host; b.nativeHost = nativeHost; b.slot = slot;
         b.glass = [WGPGlass new];
         claim = [WGPClaim new]; claim.binding = b;
         objc_setAssociatedObject(host,&kClaim,claim,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(owner,&kBinding,b,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (slot == WGPOwned) { WGPPin(owner,b,role); return; }
+    if (role != WGPBar || slot == WGPOwned) {
+        WGPPin(owner,b,role);
+        return;
+    }
+    UIBlurEffect *current = WGPRead(host,slot);
+    if (!current && slot != WGPDirect) { WGPRelease(owner,b); return; }
     BOOL changed = !current || !WGPEqual(current,b.applied);
     if (changed) b.original = current;
     UIUserInterfaceStyle style = host.traitCollection.userInterfaceStyle;
@@ -369,6 +376,7 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
         b.style = style;
         if (!b.applied) { WGPRelease(owner,b); return; }
     }
+    WGPPlainBase(b,owner,WGPBar);
     WGPDraw(b);
 }
 
@@ -425,7 +433,7 @@ void WGPInstall(void) {
             @"CBTFoldableTitleBarButton",@"FavBarButton",@"ChatBotBlurButton",
             @"CameraScanBlurButtonWrapView",@"WAAuthInfoPageSheetBackButton",@"WCFinderLandscapeBackButton"]);
         WGPRegister(WGPSearch,@[@"MMUISearchBar",@"WCSearchBar"]);
-        WGPRegister(WGPChat,@[@"MMInputToolView"]);
+        WGPRegister(WGPChat,@[@"MMInputToolView",@"MMGrowTextView"]);
         WGPRegister(WGPComment,@[@"WCCommentInputView"]);
         WGPRegister(WGPAnchored,@[@"MMAnchoredMenuOverlayView"]);
         WGPRegister(WGPMenu,@[@"MMMenuContentView"]);

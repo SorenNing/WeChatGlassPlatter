@@ -14,7 +14,7 @@ assert not any(re.search('TabBar|TabItem|Pay|Keyboard|Secure',c,re.I) or c in ['
 assert 'UITabBar.class' in main and 'secureTextEntry' in main
 for name in ('MMUINavigationBar','MMBarButton','MMUIButton','MMMenuContentView','MMPageSheetProviderView','MMScrollActionSheet','MMUISearchBar','MMInputToolView'): assert name in classes
 assert all(x not in objc for x in ('dispatch_after','dispatch_async','CADisplayLink','NSTimer','method_exchangeImplementations','[host removeFromSuperview]','[owner removeFromSuperview]','[v removeFromSuperview]','layoutIfNeeded'))
-for token in ('[node isKindOfClass:WGPPlatter.class]', 'if (slot == WGPOwned) { WGPPin', 'p.superview != host', 'b.platter = p =', 'p.body.effect', 'performWithoutAnimation:', 'WGPDirect', 'WGPArray', 'WGPConfig', 'claim.binding != b', 'WGPValidSurface', 'WGPBarItemEligible', 'WGPPlainBase', 'WGPButtonFrame', 'didMoveToSuperview','setNeedsLayout','didMoveToWindow'):
+for token in ('[node isKindOfClass:WGPPlatter.class]', 'if (role != WGPBar || slot == WGPOwned)', 'p.superview != parent', 'b.platter = p =', 'p.body.effect', 'performWithoutAnimation:', 'WGPDirect', 'WGPArray', 'WGPConfig', 'claim.binding != b', 'WGPValidSurface', 'WGPBarItemEligible', 'WGPPlainBase', 'WGPButtonFrame', 'WGPExpandGlass', 'WGPDisableNative', 'WGPRestoreNative', 'WGPRestoreBackgrounds', 'WGPEditorForTool', 'WGPSearchRoot', 'didMoveToSuperview','setNeedsLayout','didMoveToWindow'):
     assert token in objc, token
 assert objc.count('[[WGPPlatter alloc]')==1 and objc.count('[[UIVisualEffectView alloc]')==1
 assert 'UIVisualEffectView(' not in swift and '@objc(WGPGlass)' in swift
