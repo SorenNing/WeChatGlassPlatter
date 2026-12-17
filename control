@@ -1,7 +1,7 @@
 Package: com.ning.wechatglassplatter
 Name: WeChat GlassPlatter
 Depends: mobilesubstrate (>= 0.9.5000)
-Version: 0.1.1
+Version: 0.1.2
 Architecture: iphoneos-arm64e
 Description: 微信 8.0.81 导航栏、导航按钮、面板菜单、搜索框与聊天输入容器 GlassPlatter 材质插件（不包含底部 Tab）
 Maintainer: Ning

@@ -47,7 +47,7 @@ typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned 
         [self.owner setNeedsLayout];
 }
 @end
-static char kBinding, kClaim, kBusy;
+static char kBinding, kClaim, kBusy, kShift;
 
 @interface WGPBinding : NSObject
 @property(nonatomic,weak) UIView *host;
@@ -61,7 +61,13 @@ static char kBinding, kClaim, kBusy;
 @property(nonatomic,strong) NSMapTable<UIView *, NSNumber *> *borders;
 @property(nonatomic,strong) NSMapTable<UIImageView *, UIImage *> *images;
 @property(nonatomic,strong) NSMapTable<UIView *, NSNumber *> *faded;
+@property(nonatomic,strong) NSMapTable<UILabel *, UIColor *> *labelColors;
+@property(nonatomic,strong) NSMapTable<UIButton *, UIColor *> *btnTitleColors;
+@property(nonatomic,strong) NSMapTable<UIView *, UIColor *> *tintColors;
 @property(nonatomic,strong) UIBackgroundConfiguration *savedButtonBackground;
+@property(nonatomic) UITextBorderStyle savedBorderStyle;
+@property(nonatomic,strong) UIImage *savedTextFieldBg;
+@property(nonatomic) BOOL clearedBorderStyle;
 @property(nonatomic) BOOL clearedConfigBackground;
 @property(nonatomic) BOOL nativeCleared;
 @property(nonatomic) UIUserInterfaceStyle style;
@@ -279,7 +285,11 @@ static UIView *WGPResolve(UIView *v, WGPRole role, WGPSlot *slot, UIView **nativ
         case WGPAnchored: root = WGPChild(v,@"menuBackdropView") ?: v; break;
         case WGPScrollSheet: root = WGPChild(v,@"containerView"); break;
         case WGPPageSheet: root = WGPChild(v,@"containerBgView"); break;
-        case WGPMenu: root = WGPChild(v,@"menuItemContainerView") ?: v; break;
+        case WGPMenu:
+            if (WGPIs(v,@"MainFrameActionFloatView")) root = WGPIvarView(v,"m_viewContent");
+            else if (WGPIs(v,@"CustomSubMenuFloatView")) root = WGPIvarView(v,"m_contentView");
+            else root = WGPChild(v,@"menuItemContainerView") ?: v;
+            break;
         case WGPPanel: root = v; break;
     }
     if (!WGPValidSurface(root,role)) return nil;
@@ -325,8 +335,12 @@ static BOOL WGPBarItemEligible(UIView *v) {
     }
     if (!bar) return NO;
     for (UIView *a in v.subviews) {
-        if (WGPIs(a,@"MMUIButton") || WGPIs(a,@"BTLNavigationBarButton")) return NO;
-        for (UIView *child in a.subviews) if (WGPIs(child,@"MMUIButton") || WGPIs(child,@"BTLNavigationBarButton")) return NO;
+        if (WGPIs(a,@"MMUIButton") || WGPIs(a,@"BTLNavigationBarButton") ||
+            WGPIs(a,@"NewMainFrameRightTopMenuBtn")) return NO;
+        for (UIView *child in a.subviews) {
+            if (WGPIs(child,@"MMUIButton") || WGPIs(child,@"BTLNavigationBarButton") ||
+                WGPIs(child,@"NewMainFrameRightTopMenuBtn")) return NO;
+        }
     }
     return YES;
 }
@@ -338,7 +352,16 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
         if (b.platter) b.platter.hidden = YES;
         return;
     }
-    if (!WGPAvailable(owner) || (role == WGPButton && WGPIs(owner,@"_UIButtonBarButton") && !WGPBarItemEligible(owner))) {
+    if (role == WGPButton && WGPIs(owner,@"NewMainFrameRightTopMenuBtn")) {
+        UIView *searchBtn = WGPChild(owner,@"searchButton");
+        UIView *addBtn = WGPChild(owner,@"m_addButton");
+        if (searchBtn) WGPRefresh(searchBtn, WGPButton);
+        if (addBtn) WGPRefresh(addBtn, WGPButton);
+        return;
+    }
+    if (!WGPAvailable(owner) ||
+        (role == WGPButton && WGPInsideMenu(owner)) ||
+        (role == WGPButton && WGPIs(owner,@"_UIButtonBarButton") && !WGPBarItemEligible(owner))) {
         WGPRelease(owner,b); return;
     }
     if (!WGPGeometry(owner)) return;
@@ -429,14 +452,14 @@ void WGPInstall(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         WGPRegister(WGPBar,@[@"MMUINavigationBar",@"WCCustomNavigationBar",@"MMPageSheetNavigationBar"]);
-        WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",
+        WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",
             @"CBTFoldableTitleBarButton",@"FavBarButton",@"ChatBotBlurButton",
             @"CameraScanBlurButtonWrapView",@"WAAuthInfoPageSheetBackButton",@"WCFinderLandscapeBackButton"]);
         WGPRegister(WGPSearch,@[@"MMUISearchBar",@"WCSearchBar"]);
         WGPRegister(WGPChat,@[@"MMInputToolView",@"MMGrowTextView"]);
         WGPRegister(WGPComment,@[@"WCCommentInputView"]);
         WGPRegister(WGPAnchored,@[@"MMAnchoredMenuOverlayView"]);
-        WGPRegister(WGPMenu,@[@"MMMenuContentView"]);
+        WGPRegister(WGPMenu,@[@"MMMenuContentView",@"MainFrameActionFloatView",@"CustomSubMenuFloatView"]);
         WGPRegister(WGPScrollSheet,@[@"MMScrollActionSheet"]);
         WGPRegister(WGPPageSheet,@[@"MMPageSheetProviderView"]);
         WGPRegister(WGPPanel,@[@"MMHookUIAlertView",@"WCCanvasActionSheet",@"MJActionPanelMainMenuView"]);
