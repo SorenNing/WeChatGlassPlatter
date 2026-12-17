@@ -65,7 +65,7 @@ static char kBinding, kClaim, kBusy, kShift;
 @property(nonatomic,strong) NSMapTable<UIButton *, UIColor *> *btnTitleColors;
 @property(nonatomic,strong) NSMapTable<UIView *, UIColor *> *tintColors;
 @property(nonatomic,strong) UIBackgroundConfiguration *savedButtonBackground;
-@property(nonatomic,strong) UIImage *savedButtonBgImage;
+@property(nonatomic,strong) NSMutableDictionary<NSNumber *, UIImage *> *savedButtonBgImages;
 @property(nonatomic) UITextBorderStyle savedBorderStyle;
 @property(nonatomic,strong) UIImage *savedTextFieldBg;
 @property(nonatomic) BOOL clearedBorderStyle;
@@ -361,6 +361,12 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
         if (addBtn) WGPRefresh(addBtn, WGPButton);
         return;
     }
+    if (role == WGPButton && WGPIs(owner,@"MMBarItemCustomView")) {
+        for (UIView *sub in owner.subviews) {
+            if ([sub isKindOfClass:UIButton.class]) WGPRefresh(sub, WGPButton);
+        }
+        return;
+    }
     if (!WGPAvailable(owner) ||
         (role == WGPButton && WGPInsideMenu(owner)) ||
         (role == WGPButton && WGPIs(owner,@"_UIButtonBarButton") && !WGPBarItemEligible(owner))) {
@@ -438,12 +444,41 @@ static void WGPWatch(Class cls, SEL sel, WGPRole role) {
     if (replacement) class_replaceMethod(cls,sel,replacement,method_getTypeEncoding(method));
 }
 
+static void WGPWatchVisibility(Class cls) {
+    Method hm = class_getInstanceMethod(cls, @selector(setHidden:));
+    if (hm && method_getNumberOfArguments(hm) == 3) {
+        IMP origH = method_getImplementation(hm);
+        IMP repH = imp_implementationWithBlock(^(UIView *v, BOOL hidden) {
+            ((void (*)(id,SEL,BOOL))origH)(v, @selector(setHidden:), hidden);
+            if (!NSThread.isMainThread) return;
+            WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
+            if (b.platter) b.platter.hidden = hidden || v.alpha < 0.05;
+        });
+        if (repH) class_replaceMethod(cls, @selector(setHidden:), repH, method_getTypeEncoding(hm));
+    }
+    Method am = class_getInstanceMethod(cls, @selector(setAlpha:));
+    if (am && method_getNumberOfArguments(am) == 3) {
+        IMP origA = method_getImplementation(am);
+        IMP repA = imp_implementationWithBlock(^(UIView *v, CGFloat alpha) {
+            ((void (*)(id,SEL,CGFloat))origA)(v, @selector(setAlpha:), alpha);
+            if (!NSThread.isMainThread) return;
+            WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
+            if (b.platter) {
+                b.platter.alpha = alpha;
+                b.platter.hidden = v.hidden || alpha < 0.05;
+            }
+        });
+        if (repA) class_replaceMethod(cls, @selector(setAlpha:), repA, method_getTypeEncoding(am));
+    }
+}
+
 static void WGPRegister(WGPRole role, NSArray<NSString *> *names) {
     for (NSString *name in names) {
         Class cls = NSClassFromString(name);
         if (!cls || cls == UIView.class || ![cls isSubclassOfClass:UIView.class]) continue;
         WGPWatch(cls,@selector(layoutSubviews),role);
         WGPWatch(cls,@selector(didMoveToWindow),role);
+        WGPWatchVisibility(cls);
     }
 }
 
@@ -454,7 +489,7 @@ void WGPInstall(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         WGPRegister(WGPBar,@[@"MMUINavigationBar",@"WCCustomNavigationBar",@"MMPageSheetNavigationBar"]);
-        WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"WCCustomNavigationBarItemContentView",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",
+        WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"MMBarItemCustomView",@"WCCustomNavigationBarItemContentView",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",
             @"CBTFoldableTitleBarButton",@"FavBarButton",@"ChatBotBlurButton",
             @"CameraScanBlurButtonWrapView",@"WAAuthInfoPageSheetBackButton",@"WCFinderLandscapeBackButton"]);
         WGPRegister(WGPSearch,@[@"MMUISearchBar",@"WCSearchBar"]);

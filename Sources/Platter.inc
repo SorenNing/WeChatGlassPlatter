@@ -1,6 +1,7 @@
 // Included by WeChatGlassPlatter.m after carrier helpers and WGPFrameMatches.
-// Perfect-circle icon buttons, collision-aware spacing, WCSearchBar _searchBox
-// ivar matching, menu & operate-float readability, and reversible gray removal.
+// 0.1.4: exact centered circles, full search-box container matching, deep chat
+// input white-box removal, 4-state button background clearing, clipsToBounds
+// menu safety, and transparent list-item filtering.
 
 static UIView *WGPAncestor(UIView *v, NSString *name) {
     Class cls = NSClassFromString(name);
@@ -15,7 +16,7 @@ static BOOL WGPInNavBar(UIView *v) {
     for (UIView *a = v.superview; a; a = a.superview) {
         if ([a isKindOfClass:UINavigationBar.class] || WGPIs(a, @"MMUINavigationBar") ||
             WGPIs(a, @"WCCustomNavigationBar") || WGPIs(a, @"MMPageSheetNavigationBar") ||
-            WGPIs(a, @"NewMainFrameRightTopMenuBtn")) return YES;
+            WGPIs(a, @"NewMainFrameRightTopMenuBtn") || WGPIs(a, @"MMBarItemCustomView")) return YES;
         if ([a isKindOfClass:UIToolbar.class]) return NO;
     }
     return NO;
@@ -77,32 +78,49 @@ static UIView *WGPEditorForTool(UIView *tool) {
     return grow;
 }
 
+static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
+    if (!field || !bar) return field;
+    // Climb to the enclosing rounded search box that wraps both the magnifier
+    // icon and UITextField, without climbing to a full-width row container.
+    UIView *best = field;
+    CGFloat winW = bar.window ? bar.window.bounds.size.width : 430;
+    for (UIView *p = field.superview; p && p != bar; p = p.superview) {
+        if (!WGPGeometry(p) || !WGPAvailable(p)) break;
+        CGSize s = p.bounds.size;
+        if (s.height <= 54 && s.width >= field.bounds.size.width && s.width < winW - 28) {
+            best = p;
+        } else {
+            break;
+        }
+    }
+    return best;
+}
+
 static UIView *WGPSearchRoot(UIView *bar) {
     if ([bar isKindOfClass:UISearchBar.class]) {
         UIView *f = WGPChild(bar, @"getTextField");
         if (![f isKindOfClass:UITextField.class]) f = WGPChild(bar, @"searchTextField");
         if (![f isKindOfClass:UITextField.class]) f = WGPFieldDescendant(bar, UITextField.class, 5);
-        return WGPFieldSize(f, bar, YES) ? f : nil;
+        if (!WGPFieldSize(f, bar, YES)) return nil;
+        return WGPSearchBoxForField(f, bar);
     }
-    // WCSearchBar holds _searchBox / _searchBoxContainer as ivars wrapping
-    // both _leftIconView and _textField. Prefer that full capsule over _textField alone.
     const char *ivars[] = {"_searchBox", "_searchBoxContainer", "_textField", "_textView"};
     for (size_t i = 0; i < sizeof(ivars) / sizeof(ivars[0]); i++) {
         UIView *box = WGPIvarView(bar, ivars[i]);
         if (!WGPFieldSize(box, bar, YES)) continue;
-        BOOL wholeRow = bar.window && box.bounds.size.width >= bar.window.bounds.size.width - 4;
+        BOOL wholeRow = bar.window && box.bounds.size.width >= bar.window.bounds.size.width - 16;
         if (wholeRow && ![box isKindOfClass:UITextField.class]) continue;
-        return box;
+        return [box isKindOfClass:UITextField.class] ? WGPSearchBoxForField(box, bar) : box;
     }
     for (NSString *key in @[@"searchBox", @"searchBoxContainer", @"textField", @"textView"]) {
         UIView *box = WGPChild(bar, key);
         if (!WGPFieldSize(box, bar, YES)) continue;
-        BOOL wholeRow = bar.window && box.bounds.size.width >= bar.window.bounds.size.width - 4;
+        BOOL wholeRow = bar.window && box.bounds.size.width >= bar.window.bounds.size.width - 16;
         if (wholeRow && ![box isKindOfClass:UITextField.class]) continue;
-        return box;
+        return [box isKindOfClass:UITextField.class] ? WGPSearchBoxForField(box, bar) : box;
     }
     UIView *tf = WGPFieldDescendant(bar, UITextField.class, 5);
-    return WGPFieldSize(tf, bar, YES) ? tf : nil;
+    return WGPFieldSize(tf, bar, YES) ? WGPSearchBoxForField(tf, bar) : nil;
 }
 
 static UIView *WGPBackingView(UIView *grow) {
@@ -117,6 +135,25 @@ static BOOL WGPCoversField(UIView *item, UIView *field) {
            r.size.height >= f.size.height * 0.55 && r.size.height <= f.size.height + 24 &&
            fabs(CGRectGetMidX(r) - CGRectGetMidX(f)) <= 14 &&
            fabs(CGRectGetMidY(r) - CGRectGetMidY(f)) <= 12;
+}
+
+static BOOL WGPHasVisibleFill(UIView *v) {
+    if (!v) return NO;
+    UIColor *fill = v.backgroundColor;
+    if (fill && CGColorGetAlpha([fill resolvedColorWithTraitCollection:v.traitCollection].CGColor) > 0.02) return YES;
+    if (v.layer.backgroundColor && CGColorGetAlpha(v.layer.backgroundColor) > 0.02) return YES;
+    if (v.layer.borderWidth > 0.1) return YES;
+    if ([v isKindOfClass:UIButton.class]) {
+        UIButton *btn = (UIButton *)v;
+        if ([btn backgroundImageForState:UIControlStateNormal] ||
+            [btn backgroundImageForState:UIControlStateDisabled]) return YES;
+        UIBackgroundConfiguration *bg = btn.configuration.background;
+        if (bg && (bg.visualEffect || (bg.backgroundColor &&
+            CGColorGetAlpha([bg.backgroundColor resolvedColorWithTraitCollection:btn.traitCollection].CGColor) > 0.02))) {
+            return YES;
+        }
+    }
+    return NO;
 }
 
 static void WGPClearSkin(WGPBinding *b, UIView *v) {
@@ -150,6 +187,24 @@ static void WGPFadeLeaf(WGPBinding *b, UIView *v) {
     if (!b.faded) b.faded = [NSMapTable weakToStrongObjectsMapTable];
     if (![b.faded objectForKey:v]) [b.faded setObject:@(v.alpha) forKey:v];
     v.alpha = 0;
+}
+
+static void WGPClearSubtreeSkins(WGPBinding *b, UIView *node, UIView *root, NSUInteger depth) {
+    if (!node || !depth || [node isKindOfClass:WGPPlatter.class] || WGPExcluded(node)) return;
+    if (![node isKindOfClass:UILabel.class] && ![node isKindOfClass:UIControl.class]) {
+        WGPClearSkin(b, node);
+        if ([node isKindOfClass:UIImageView.class] && WGPFrameMatches(node, root)) {
+            WGPClearImage(b, (UIImageView *)node);
+            WGPFadeLeaf(b, node);
+        }
+    }
+    if (node.subviews.count > 40) return;
+    for (UIView *sub in node.subviews) {
+        if (sub.hidden) continue;
+        NSString *n = NSStringFromClass(sub.class);
+        if ([n containsString:@"Selection"] || [n containsString:@"Caret"] || [n containsString:@"Cursor"]) continue;
+        WGPClearSubtreeSkins(b, sub, root, depth - 1);
+    }
 }
 
 static BOOL WGPButtonHasPlainBase(UIButton *button) {
@@ -311,10 +366,13 @@ static void WGPRestoreBackgrounds(WGPBinding *b) {
     for (UIView *v in b.tintColors.keyEnumerator) {
         v.tintColor = [b.tintColors objectForKey:v];
     }
-    if (b.savedButtonBgImage && [b.host isKindOfClass:UIButton.class]) {
+    if (b.savedButtonBgImages && [b.host isKindOfClass:UIButton.class]) {
         UIButton *btn = (UIButton *)b.host;
-        if (![btn backgroundImageForState:UIControlStateNormal]) {
-            [btn setBackgroundImage:b.savedButtonBgImage forState:UIControlStateNormal];
+        for (NSNumber *st in b.savedButtonBgImages) {
+            UIControlState state = (UIControlState)st.unsignedIntegerValue;
+            if (![btn backgroundImageForState:state]) {
+                [btn setBackgroundImage:b.savedButtonBgImages[st] forState:state];
+            }
         }
     }
     if (b.clearedBorderStyle && [b.host isKindOfClass:UITextField.class]) {
@@ -360,8 +418,6 @@ static CGRect WGPButtonFrame(UIView *host, BOOL *isCircleOut) {
         if (content.size.width > 34) title = YES;
         if (content.size.height <= 44) image = YES;
     }
-    // Reject empty/placeholder buttons (e.g. hidden feed buttons or faded search button)
-    // so we never draw ghost circles with no visible glyph.
     if (CGRectIsNull(content) && !title && !image) return CGRectNull;
     if (CGRectIsNull(content) && [host isKindOfClass:UIButton.class]) {
         UIButton *btn = (UIButton *)host;
@@ -371,13 +427,17 @@ static CGRect WGPButtonFrame(UIView *host, BOOL *isCircleOut) {
     }
 
     BOOL inNav = WGPInNavBar(host);
-    // List-style wide pill rows (e.g. search history chips): keep clean spacing
-    // between rows and columns instead of bloating vertically.
-    if (!inNav && box.size.width >= 130 && box.size.height <= 48) {
-        CGFloat h = MIN(box.size.height, 32);
-        CGFloat w = MAX(box.size.width - 2, 120);
-        return CGRectMake(CGRectGetMidX(box) - w / 2, CGRectGetMidY(box) - h / 2, w, h);
+    // Skip transparent wide list-row text links (e.g. search history list items
+    // with no native chrome) so they stay crisp and uniform without crowding.
+    if (!inNav && box.size.width >= 120 && box.size.height <= 44 && !WGPHasVisibleFill(host)) {
+        return CGRectNull;
     }
+    // Skip hidden/placeholder left-edge feed buttons inside WCTimeLineCellView.
+    if (!inNav && WGPAncestor(host, @"WCTimeLineCellView") && box.size.width <= 44 && !title) {
+        CGRect wf = host.window ? [host convertRect:box toView:host.window] : box;
+        if (CGRectGetMidX(wf) < 60) return CGRectNull;
+    }
+
     BOOL compact = box.size.height <= 58 && box.size.width <= 180;
     if (!compact) return CGRectInset(box, -3, -2);
 
@@ -385,7 +445,6 @@ static CGRect WGPButtonFrame(UIView *host, BOOL *isCircleOut) {
         CGPointMake(CGRectGetMidX(content), CGRectGetMidY(content));
     CGFloat width, height;
     if (!title) {
-        // Single icon buttons: always an exact circle centered strictly on the icon.
         *isCircleOut = YES;
         if ([host isKindOfClass:UIButton.class]) {
             UIImageView *iv = ((UIButton *)host).imageView;
@@ -423,9 +482,6 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
         return;
     }
     CGFloat dx = 2, dy = 2;
-    if (role == WGPSearch || role == WGPChat || role == WGPComment) {
-        dx = 2; dy = 2;
-    }
     *rect = CGRectInset(*rect, -dx, -dy);
     CGFloat maxR = MIN(rect->size.width, rect->size.height) / 2;
     if (role == WGPSearch) {
@@ -433,7 +489,7 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
     } else if (role == WGPChat || role == WGPComment) {
         *radius = MIN(MAX(*radius + 2, 18), maxR);
     } else {
-        *radius = MIN(MAX(*radius + 2, 18), maxR);
+        *radius = MIN(MAX(*radius + 2, 14), maxR);
     }
 }
 
@@ -510,7 +566,6 @@ static CGRect WGPAvoidOverlap(UIView *host, UIView *parent, CGRect frame, WGPRol
     }
 
     if (isCircle) {
-        // Keep exact square centered on the glyph; never squish into an oval or shift off-center.
         if (parent.window) {
             CGRect winRect = [parent convertRect:CGRectMake(center.x - circleHalf, center.y - circleHalf, circleHalf * 2, circleHalf * 2) toView:parent.window];
             CGFloat winW = parent.window.bounds.size.width;
@@ -542,15 +597,23 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
     if ([host isKindOfClass:UIButton.class]) {
         UIButton *btn = (UIButton *)host;
         if (WGPButtonHasPlainBase(btn)) WGPClearButtonBase(b, btn);
-        UIImage *bgImg = [btn backgroundImageForState:UIControlStateNormal];
-        if (bgImg && role == WGPButton) {
-            if (!b.savedButtonBgImage) b.savedButtonBgImage = bgImg;
-            [btn setBackgroundImage:nil forState:UIControlStateNormal];
-            BOOL lightMode = btn.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
-            if (lightMode) WGPAdaptMenuNode(b, btn, YES, 2);
-        } else if (role == WGPButton && [b.fills objectForKey:btn]) {
-            BOOL lightMode = btn.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
-            if (lightMode) WGPAdaptMenuNode(b, btn, YES, 2);
+        if (role == WGPButton) {
+            UIControlState states[] = {UIControlStateNormal, UIControlStateDisabled, UIControlStateHighlighted, UIControlStateSelected};
+            BOOL clearedAnyBg = NO;
+            for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
+                UIImage *bgImg = [btn backgroundImageForState:states[i]];
+                if (bgImg) {
+                    if (!b.savedButtonBgImages) b.savedButtonBgImages = [NSMutableDictionary dictionary];
+                    NSNumber *key = @(states[i]);
+                    if (!b.savedButtonBgImages[key]) b.savedButtonBgImages[key] = bgImg;
+                    [btn setBackgroundImage:nil forState:states[i]];
+                    clearedAnyBg = YES;
+                }
+            }
+            if ((clearedAnyBg || [b.fills objectForKey:btn]) &&
+                btn.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark) {
+                WGPAdaptMenuNode(b, btn, YES, 2);
+            }
         }
     }
     if ([host isKindOfClass:UITextField.class]) {
@@ -622,14 +685,30 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         if (back) {
             WGPClearSkin(b, back);
             if ([back isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)back);
+            WGPFadeLeaf(b, back);
         }
         UIView *inputBg = WGPChild(owner, @"inputBackgroundImageView");
         if (inputBg && WGPCoversField(inputBg, host)) {
             WGPClearSkin(b, inputBg);
             if ([inputBg isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)inputBg);
+            WGPFadeLeaf(b, inputBg);
         }
-        UIView *tv = [host isKindOfClass:UITextView.class] ? host : WGPFieldDescendant(host, UITextView.class, 3);
-        if (tv) WGPClearSkin(b, tv);
+        // Clear any inner white/gray rounded layers inside MMGrowTextView and its immediate wrapper.
+        WGPClearSubtreeSkins(b, host, host, 3);
+        UIView *sup = host.superview;
+        if (sup && sup != owner && WGPCoversField(sup, host)) {
+            WGPClearSkin(b, sup);
+            for (UIView *sib in sup.subviews) {
+                if (sib == host || [sib isKindOfClass:UIControl.class] || [sib isKindOfClass:WGPPlatter.class]) continue;
+                if ([sib isKindOfClass:UIImageView.class] && WGPCoversField(sib, host)) {
+                    WGPClearImage(b, (UIImageView *)sib);
+                    WGPClearSkin(b, sib);
+                    WGPFadeLeaf(b, sib);
+                } else if (!sib.subviews.count && WGPCoversField(sib, host)) {
+                    WGPClearSkin(b, sib);
+                }
+            }
+        }
     }
     if (role == WGPSearch) {
         UIView *boxContainer = WGPIvarView(owner, "_searchBoxContainer");
@@ -641,18 +720,7 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
                 ((UITextField *)innerTf).borderStyle = UITextBorderStyleNone;
             }
         }
-        for (UIView *child in host.subviews) {
-            if (child.hidden || [child isKindOfClass:UILabel.class] || [child isKindOfClass:UIControl.class] ||
-                [child isKindOfClass:WGPPlatter.class]) continue;
-            NSString *n = NSStringFromClass(child.class);
-            BOOL bgName = [n containsString:@"SearchFieldBackground"] || [n containsString:@"SearchBackground"] ||
-                          [n containsString:@"SearchBarBackground"] || [n containsString:@"Background"];
-            if (bgName || (!child.subviews.count && WGPFrameMatches(child, host))) {
-                WGPClearSkin(b, child);
-                if ([child isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)child);
-                if (!child.subviews.count) WGPFadeLeaf(b, child);
-            }
-        }
+        WGPClearSubtreeSkins(b, host, host, 3);
         for (UIView *p = host; p && p != owner; p = p.superview) {
             UIView *sup = p.superview;
             if (!sup || sup.subviews.count > 80) break;
@@ -688,13 +756,17 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     CGFloat radius = host.layer.cornerRadius;
     WGPExpandGlass(role, &rect, &radius);
     CGRect frame = sibling ? [host convertRect:rect toView:parent] : rect;
-    // Skip off-screen/edge-clipped ghost buttons inside feed cells (e.g. hidden left-edge feed buttons).
     if (role == WGPButton && !WGPInNavBar(host) && parent.window) {
         CGRect wf = [parent convertRect:frame toView:parent.window];
         if (CGRectGetMinX(wf) < -4 || CGRectGetMaxX(wf) > parent.window.bounds.size.width + 4) {
             if (p) p.hidden = YES;
             return;
         }
+    }
+    // Never bleed outside a clipping menu container (e.g. WCOperateFloatView).
+    if (sibling && parent.clipsToBounds && (role == WGPMenu || role == WGPAnchored)) {
+        frame = CGRectIntersection(frame, CGRectInset(parent.bounds, 1, 1));
+        radius = MIN(radius, MIN(frame.size.width, frame.size.height) / 2);
     }
     if (sibling) {
         frame = WGPAvoidOverlap(host, parent, frame, role, isCircle);
@@ -735,7 +807,7 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         else if (container.subviews.firstObject != p) [container sendSubviewToBack:p];
     }
     if (p.hidden) p.hidden = NO;
-    if (p.alpha != 1) p.alpha = 1;
+    if (p.alpha != host.alpha) p.alpha = host.alpha;
     WGPDisableNative(b);
     WGPPlainBase(b, owner, role);
     [b.glass drawOn:p rect:p.bounds radius:radius];
