@@ -1,0 +1,38 @@
+name: Manual WeChat GlassPlatter packages
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: Package variants
+        type: choice
+        required: true
+        default: both
+        options: [both, rootless, roothide]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        scheme: ${{ fromJSON(inputs.targets == 'both' && '["rootless","roothide"]' || format('["{0}"]', inputs.targets)) }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check source, build with Xcode and verify signed package
+        env:
+          TARGETS: ${{ matrix.scheme }}
+        run: make package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wechat-glassplatter-${{ matrix.scheme }}
+          path: |
+            packages/${{ matrix.scheme }}/*.deb
+            packages/${{ matrix.scheme }}/*-verification.json
+          if-no-files-found: error
+          retention-days: 30
