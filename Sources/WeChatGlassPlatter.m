@@ -65,6 +65,7 @@ static char kBinding, kClaim, kBusy, kShift;
 @property(nonatomic,strong) NSMapTable<UIButton *, UIColor *> *btnTitleColors;
 @property(nonatomic,strong) NSMapTable<UIView *, UIColor *> *tintColors;
 @property(nonatomic,strong) UIBackgroundConfiguration *savedButtonBackground;
+@property(nonatomic,strong) UIImage *savedButtonBgImage;
 @property(nonatomic) UITextBorderStyle savedBorderStyle;
 @property(nonatomic,strong) UIImage *savedTextFieldBg;
 @property(nonatomic) BOOL clearedBorderStyle;
@@ -288,6 +289,7 @@ static UIView *WGPResolve(UIView *v, WGPRole role, WGPSlot *slot, UIView **nativ
         case WGPMenu:
             if (WGPIs(v,@"MainFrameActionFloatView")) root = WGPIvarView(v,"m_viewContent");
             else if (WGPIs(v,@"CustomSubMenuFloatView")) root = WGPIvarView(v,"m_contentView");
+            else if (WGPIs(v,@"WCOperateFloatView")) root = WGPIvarView(v,"m_clipView") ?: v;
             else root = WGPChild(v,@"menuItemContainerView") ?: v;
             break;
         case WGPPanel: root = v; break;
@@ -452,14 +454,14 @@ void WGPInstall(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         WGPRegister(WGPBar,@[@"MMUINavigationBar",@"WCCustomNavigationBar",@"MMPageSheetNavigationBar"]);
-        WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",
+        WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"WCCustomNavigationBarItemContentView",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",
             @"CBTFoldableTitleBarButton",@"FavBarButton",@"ChatBotBlurButton",
             @"CameraScanBlurButtonWrapView",@"WAAuthInfoPageSheetBackButton",@"WCFinderLandscapeBackButton"]);
         WGPRegister(WGPSearch,@[@"MMUISearchBar",@"WCSearchBar"]);
         WGPRegister(WGPChat,@[@"MMInputToolView",@"MMGrowTextView"]);
         WGPRegister(WGPComment,@[@"WCCommentInputView"]);
         WGPRegister(WGPAnchored,@[@"MMAnchoredMenuOverlayView"]);
-        WGPRegister(WGPMenu,@[@"MMMenuContentView",@"MainFrameActionFloatView",@"CustomSubMenuFloatView"]);
+        WGPRegister(WGPMenu,@[@"MMMenuContentView",@"MainFrameActionFloatView",@"CustomSubMenuFloatView",@"WCOperateFloatView"]);
         WGPRegister(WGPScrollSheet,@[@"MMScrollActionSheet"]);
         WGPRegister(WGPPageSheet,@[@"MMPageSheetProviderView"]);
         WGPRegister(WGPPanel,@[@"MMHookUIAlertView",@"WCCanvasActionSheet",@"MJActionPanelMainMenuView"]);
