@@ -453,6 +453,7 @@ static void WGPWatchVisibility(Class cls) {
             if (!NSThread.isMainThread) return;
             WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
             if (b.platter) b.platter.hidden = hidden || v.alpha < 0.05;
+            if (!hidden && v.window && (!b || !b.platter)) [v setNeedsLayout];
         });
         if (repH) class_replaceMethod(cls, @selector(setHidden:), repH, method_getTypeEncoding(hm));
     }
@@ -466,9 +467,67 @@ static void WGPWatchVisibility(Class cls) {
             if (b.platter) {
                 b.platter.alpha = alpha;
                 b.platter.hidden = v.hidden || alpha < 0.05;
+            } else if (alpha >= 0.05 && !v.hidden && v.window) {
+                [v setNeedsLayout];
             }
         });
         if (repA) class_replaceMethod(cls, @selector(setAlpha:), repA, method_getTypeEncoding(am));
+    }
+    Method fm = class_getInstanceMethod(cls, @selector(setFrame:));
+    if (fm && method_getNumberOfArguments(fm) == 3) {
+        IMP origF = method_getImplementation(fm);
+        IMP repF = imp_implementationWithBlock(^(UIView *v, CGRect frame) {
+            CGRect old = v.frame;
+            ((void (*)(id,SEL,CGRect))origF)(v, @selector(setFrame:), frame);
+            if (!NSThread.isMainThread) return;
+            WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
+            if (b.platter && b.platter.superview == v.superview && b.host == v) {
+                CGFloat dx = frame.origin.x - old.origin.x;
+                CGFloat dy = frame.origin.y - old.origin.y;
+                if (fabs(dx) > 0.01 || fabs(dy) > 0.01) {
+                    CGRect pf = b.platter.frame;
+                    pf.origin.x += dx;
+                    pf.origin.y += dy;
+                    b.platter.frame = pf;
+                }
+                if (fabs(frame.size.width - old.size.width) > 0.5 || fabs(frame.size.height - old.size.height) > 0.5) {
+                    [v setNeedsLayout];
+                }
+            }
+        });
+        if (repF) class_replaceMethod(cls, @selector(setFrame:), repF, method_getTypeEncoding(fm));
+    }
+    Method cm = class_getInstanceMethod(cls, @selector(setCenter:));
+    if (cm && method_getNumberOfArguments(cm) == 3) {
+        IMP origC = method_getImplementation(cm);
+        IMP repC = imp_implementationWithBlock(^(UIView *v, CGPoint center) {
+            CGPoint old = v.center;
+            ((void (*)(id,SEL,CGPoint))origC)(v, @selector(setCenter:), center);
+            if (!NSThread.isMainThread) return;
+            WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
+            if (b.platter && b.platter.superview == v.superview && b.host == v) {
+                CGFloat dx = center.x - old.x;
+                CGFloat dy = center.y - old.y;
+                if (fabs(dx) > 0.01 || fabs(dy) > 0.01) {
+                    CGRect pf = b.platter.frame;
+                    pf.origin.x += dx;
+                    pf.origin.y += dy;
+                    b.platter.frame = pf;
+                }
+            }
+        });
+        if (repC) class_replaceMethod(cls, @selector(setCenter:), repC, method_getTypeEncoding(cm));
+    }
+    if ([cls isSubclassOfClass:UIControl.class]) {
+        Method em = class_getInstanceMethod(cls, @selector(setEnabled:));
+        if (em && method_getNumberOfArguments(em) == 3) {
+            IMP origE = method_getImplementation(em);
+            IMP repE = imp_implementationWithBlock(^(UIControl *v, BOOL enabled) {
+                ((void (*)(id,SEL,BOOL))origE)(v, @selector(setEnabled:), enabled);
+                if (NSThread.isMainThread && v.window) [v setNeedsLayout];
+            });
+            if (repE) class_replaceMethod(cls, @selector(setEnabled:), repE, method_getTypeEncoding(em));
+        }
     }
 }
 

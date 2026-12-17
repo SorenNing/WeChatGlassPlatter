@@ -81,13 +81,13 @@ static UIView *WGPEditorForTool(UIView *tool) {
 static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
     if (!field || !bar) return field;
     // Climb to the enclosing rounded search box that wraps both the magnifier
-    // icon and UITextField, without climbing to a full-width row container.
+    // icon and UITextField. Allow wide search bars that extend near the screen edge.
     UIView *best = field;
     CGFloat winW = bar.window ? bar.window.bounds.size.width : 430;
     for (UIView *p = field.superview; p && p != bar; p = p.superview) {
         if (!WGPGeometry(p) || !WGPAvailable(p)) break;
         CGSize s = p.bounds.size;
-        if (s.height <= 54 && s.width >= field.bounds.size.width && s.width < winW - 28) {
+        if (s.height <= 56 && s.width >= field.bounds.size.width && s.width <= winW - 8) {
             best = p;
         } else {
             break;
@@ -104,19 +104,18 @@ static UIView *WGPSearchRoot(UIView *bar) {
         if (!WGPFieldSize(f, bar, YES)) return nil;
         return WGPSearchBoxForField(f, bar);
     }
+    // Prefer _searchBox / _searchBoxContainer which enclose both magnifier and textField.
     const char *ivars[] = {"_searchBox", "_searchBoxContainer", "_textField", "_textView"};
     for (size_t i = 0; i < sizeof(ivars) / sizeof(ivars[0]); i++) {
         UIView *box = WGPIvarView(bar, ivars[i]);
         if (!WGPFieldSize(box, bar, YES)) continue;
-        BOOL wholeRow = bar.window && box.bounds.size.width >= bar.window.bounds.size.width - 16;
-        if (wholeRow && ![box isKindOfClass:UITextField.class]) continue;
+        if (box.bounds.size.height > 56) continue;
         return [box isKindOfClass:UITextField.class] ? WGPSearchBoxForField(box, bar) : box;
     }
     for (NSString *key in @[@"searchBox", @"searchBoxContainer", @"textField", @"textView"]) {
         UIView *box = WGPChild(bar, key);
         if (!WGPFieldSize(box, bar, YES)) continue;
-        BOOL wholeRow = bar.window && box.bounds.size.width >= bar.window.bounds.size.width - 16;
-        if (wholeRow && ![box isKindOfClass:UITextField.class]) continue;
+        if (box.bounds.size.height > 56) continue;
         return [box isKindOfClass:UITextField.class] ? WGPSearchBoxForField(box, bar) : box;
     }
     UIView *tf = WGPFieldDescendant(bar, UITextField.class, 5);
@@ -163,7 +162,8 @@ static void WGPClearSkin(WGPBinding *b, UIView *v) {
         if (!b.fills) b.fills = [NSMapTable weakToStrongObjectsMapTable];
         if (![b.fills objectForKey:v]) [b.fills setObject:fill forKey:v];
         v.backgroundColor = UIColor.clearColor;
-    } else if (v.layer.backgroundColor && CGColorGetAlpha(v.layer.backgroundColor) > 0.001) {
+    }
+    if (v.layer.backgroundColor && CGColorGetAlpha(v.layer.backgroundColor) > 0.001) {
         if (!b.fills) b.fills = [NSMapTable weakToStrongObjectsMapTable];
         if (![b.fills objectForKey:v]) [b.fills setObject:[UIColor colorWithCGColor:v.layer.backgroundColor] forKey:v];
         v.layer.backgroundColor = UIColor.clearColor.CGColor;
@@ -191,18 +191,24 @@ static void WGPFadeLeaf(WGPBinding *b, UIView *v) {
 
 static void WGPClearSubtreeSkins(WGPBinding *b, UIView *node, UIView *root, NSUInteger depth) {
     if (!node || !depth || [node isKindOfClass:WGPPlatter.class] || WGPExcluded(node)) return;
+    NSString *clsName = NSStringFromClass(node.class);
+    if ([clsName containsString:@"Dictation"] || [clsName containsString:@"Voice"]) return;
     if (![node isKindOfClass:UILabel.class] && ![node isKindOfClass:UIControl.class]) {
         WGPClearSkin(b, node);
-        if ([node isKindOfClass:UIImageView.class] && WGPFrameMatches(node, root)) {
-            WGPClearImage(b, (UIImageView *)node);
-            WGPFadeLeaf(b, node);
+        if ([node isKindOfClass:UIImageView.class]) {
+            CGRect r = [node convertRect:node.bounds toView:root];
+            if (r.size.width >= root.bounds.size.width * 0.55 && r.size.height >= root.bounds.size.height * 0.55) {
+                WGPClearImage(b, (UIImageView *)node);
+                WGPFadeLeaf(b, node);
+            }
         }
     }
     if (node.subviews.count > 40) return;
     for (UIView *sub in node.subviews) {
         if (sub.hidden) continue;
         NSString *n = NSStringFromClass(sub.class);
-        if ([n containsString:@"Selection"] || [n containsString:@"Caret"] || [n containsString:@"Cursor"]) continue;
+        if ([n containsString:@"Selection"] || [n containsString:@"Caret"] || [n containsString:@"Cursor"] ||
+            [n containsString:@"Dictation"] || [n containsString:@"Voice"]) continue;
         WGPClearSubtreeSkins(b, sub, root, depth - 1);
     }
 }
@@ -436,6 +442,12 @@ static CGRect WGPButtonFrame(UIView *host, BOOL *isCircleOut) {
     if (!inNav && WGPAncestor(host, @"WCTimeLineCellView") && box.size.width <= 44 && !title) {
         CGRect wf = host.window ? [host convertRect:box toView:host.window] : box;
         if (CGRectGetMidX(wf) < 60) return CGRectNull;
+        // Keep timeline ".." operate button as a crisp compact horizontal pill.
+        if (box.size.width > box.size.height + 4) {
+            CGFloat w = MAX(36, box.size.width + 4);
+            CGFloat h = MAX(24, MIN(28, box.size.height + 4));
+            return CGRectMake(CGRectGetMidX(box) - w / 2, CGRectGetMidY(box) - h / 2, w, h);
+        }
     }
 
     BOOL compact = box.size.height <= 58 && box.size.width <= 180;
@@ -637,9 +649,12 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             BOOL bgName = [n containsString:@"Background"] || [n containsString:@"Bg"] ||
                           [n containsString:@"Shadow"] || [n containsString:@"Backdrop"];
             if ([child isKindOfClass:UIImageView.class]) {
-                if (child != iconView && WGPFrameMatches(child, host)) {
+                // Only clear explicitly named background image views so custom icon buttons
+                // (like chat dictation mic) never lose their foreground glyph.
+                if (child != iconView && bgName && WGPFrameMatches(child, host)) {
                     WGPClearImage(b, (UIImageView *)child);
                     WGPClearSkin(b, child);
+                    WGPFadeLeaf(b, child);
                     if (host.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark) {
                         WGPAdaptMenuNode(b, host, YES, 2);
                     }
@@ -660,6 +675,13 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
     if (role == WGPMenu || role == WGPAnchored) {
         UIView *arrow = WGPChild(owner, @"arrowImageView");
         if (arrow) WGPFadeLeaf(b, arrow);
+        UIView *menuBg = WGPIvarView(owner, "m_viewBg");
+        if (menuBg) {
+            WGPClearSkin(b, menuBg);
+            if ([menuBg isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)menuBg);
+            WGPFadeLeaf(b, menuBg);
+        }
+        if (host.layer.shadowOpacity > 0) host.layer.shadowOpacity = 0;
         UIView *opBkg = WGPIvarView(owner, "m_bkgImageView");
         if (opBkg) {
             WGPClearSkin(b, opBkg);
@@ -687,13 +709,17 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             if ([back isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)back);
             WGPFadeLeaf(b, back);
         }
+        // Clear the white gradient fade behind MMGrowTextView's dictation mic without hiding the mic.
+        SEL maskSel = NSSelectorFromString(@"setDictationIconMaskColor:");
+        if ([host respondsToSelector:maskSel]) {
+            ((void (*)(id,SEL,id))objc_msgSend)(host, maskSel, UIColor.clearColor);
+        }
         UIView *inputBg = WGPChild(owner, @"inputBackgroundImageView");
         if (inputBg && WGPCoversField(inputBg, host)) {
             WGPClearSkin(b, inputBg);
             if ([inputBg isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)inputBg);
             WGPFadeLeaf(b, inputBg);
         }
-        // Clear any inner white/gray rounded layers inside MMGrowTextView and its immediate wrapper.
         WGPClearSubtreeSkins(b, host, host, 3);
         UIView *sup = host.superview;
         if (sup && sup != owner && WGPCoversField(sup, host)) {
@@ -711,8 +737,17 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         }
     }
     if (role == WGPSearch) {
+        // Clear owner (bar itself), _searchBox, _searchBoxContainer and every ancestor up to owner.
+        WGPClearSkin(b, owner);
         UIView *boxContainer = WGPIvarView(owner, "_searchBoxContainer");
         if (boxContainer) WGPClearSkin(b, boxContainer);
+        UIView *searchBox = WGPIvarView(owner, "_searchBox");
+        if (searchBox) WGPClearSkin(b, searchBox);
+        UIView *rootStack = WGPIvarView(owner, "_rootStackView");
+        if (rootStack) WGPClearSkin(b, rootStack);
+        for (UIView *p = host.superview; p && p != owner; p = p.superview) {
+            WGPClearSkin(b, p);
+        }
         UIView *innerTf = [host isKindOfClass:UITextField.class] ? host : WGPFieldDescendant(host, UITextField.class, 3);
         if (innerTf) {
             WGPClearSkin(b, innerTf);
