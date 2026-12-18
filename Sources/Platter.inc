@@ -112,18 +112,18 @@ static void WGPFindSearchBgBox(UIView *node, UIView *bar, CGFloat winW, NSUInteg
     }
 }
 
-static BOOL WGPHasVisibleWCSearchBarSibling(UIView *field) {
+static UIView *WGPVisibleWCSearchBarSibling(UIView *field) {
     Class wcCls = NSClassFromString(@"WCSearchBar");
-    if (!wcCls) return NO;
+    if (!wcCls) return nil;
     UIView *p = field.superview;
     for (int up = 0; up < 3 && p; up++, p = p.superview) {
-        if ([p isKindOfClass:wcCls] && !p.hidden && p.alpha > 0.01) return YES;
+        if ([p isKindOfClass:wcCls] && !p.hidden && p.alpha > 0.01) return p;
         for (UIView *sib in p.subviews) {
-            if (sib != field && [sib isKindOfClass:wcCls] && !sib.hidden && sib.alpha > 0.01) return YES;
+            if (sib != field && [sib isKindOfClass:wcCls] && !sib.hidden && sib.alpha > 0.01) return sib;
         }
         if ([p isKindOfClass:UISearchBar.class]) break;
     }
-    return NO;
+    return nil;
 }
 
 static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
@@ -142,7 +142,12 @@ static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
 
 static UIView *WGPSearchRoot(UIView *bar) {
     if ([bar isKindOfClass:UITextField.class]) {
-        if (WGPAncestor(bar, @"WCSearchBar") || WGPHasVisibleWCSearchBarSibling(bar)) return nil;
+        if (WGPAncestor(bar, @"WCSearchBar")) return nil;
+        UIView *overlayBar = WGPVisibleWCSearchBarSibling(bar);
+        if (overlayBar) {
+            [overlayBar setNeedsLayout];
+            return nil;
+        }
         CGSize s = bar.bounds.size;
         return (WGPGeometry(bar) && WGPSearchAvailable(bar) && s.width >= 72 && s.height >= 20 && s.height <= 96) ? bar : nil;
     }
@@ -850,6 +855,29 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         WGPClearSubtreeSkins(b, host, host, 3);
         if (![owner isKindOfClass:UISearchBar.class] && ![owner isKindOfClass:UITextField.class]) {
             WGPClearSubtreeSkins(b, owner, host, 4);
+            // When home WCSearchBar overlays a sibling UISearchBarTextField container (430x49),
+            // clear the underlying UISearchBarBackground and _UITextFieldImageBackgroundView
+            // so its solid 414x34 white plate never bleeds behind WCSearchBar's GlassPlatter.
+            UIView *barWrap = owner.superview;
+            if (WGPIs(owner, @"WCSearchBar") && barWrap &&
+                ![barWrap isKindOfClass:UIWindow.class] && ![barWrap isKindOfClass:UIScrollView.class] &&
+                barWrap.bounds.size.height <= 72 && barWrap.subviews.count <= 12) {
+                for (UIView *sib in barWrap.subviews) {
+                    if (sib == owner || [sib isKindOfClass:WGPPlatter.class]) continue;
+                    NSString *sn = NSStringFromClass(sib.class);
+                    if ([sn containsString:@"SearchBarBackground"]) {
+                        WGPClearSkin(b, sib);
+                        WGPFadeLeaf(b, sib);
+                    } else if ([sn containsString:@"SearchContainer"] || [sib isKindOfClass:UISearchBar.class]) {
+                        WGPClearSkin(b, sib);
+                        UIView *underTf = WGPFieldDescendant(sib, UITextField.class, 4);
+                        if (underTf) {
+                            WGPClearSkin(b, underTf);
+                            WGPClearSearchBgTree(b, underTf, underTf, 4);
+                        }
+                    }
+                }
+            }
         }
         UIView *p = host;
         for (int up = 0; up < 3 && p; up++, p = p.superview) {
@@ -890,11 +918,11 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     if (role == WGPSearch) {
         if (host.clipsToBounds) host.clipsToBounds = NO;
         UIView *clipAnc = parent;
-        for (int up = 0; up < 4 && clipAnc && ![clipAnc isKindOfClass:UIWindow.class] &&
+        for (int up = 0; up < 5 && clipAnc && ![clipAnc isKindOfClass:UIWindow.class] &&
              ![clipAnc isKindOfClass:UIScrollView.class] && ![clipAnc isKindOfClass:UITableViewCell.class];
              up++, clipAnc = clipAnc.superview) {
             if (clipAnc.clipsToBounds) clipAnc.clipsToBounds = NO;
-            if (clipAnc == owner) break;
+            if (clipAnc == owner && !WGPIs(owner, @"WCSearchBar")) break;
         }
     }
     BOOL isCircle = NO;
