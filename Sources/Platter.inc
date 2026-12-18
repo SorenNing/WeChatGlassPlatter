@@ -97,8 +97,8 @@ static void WGPFindSearchBgBox(UIView *node, UIView *bar, CGFloat winW, NSUInteg
         CGSize s = node.bounds.size;
         CGRect inBar = [node convertRect:node.bounds toView:bar];
         BOOL styled = WGPHasVisibleFill(node) || node.layer.cornerRadius >= 4 || [node isKindOfClass:UIImageView.class];
-        if (styled && s.width >= MAX(160, bar.bounds.size.width * 0.50) && s.width <= winW - 32 &&
-            s.height >= 34 && s.height <= 60 && CGRectGetMinX(inBar) >= 0) {
+        if (styled && s.width >= MAX(160, bar.bounds.size.width * 0.50) && s.width <= winW - 8 &&
+            s.height >= 28 && s.height <= 60 && CGRectGetMinX(inBar) >= -4) {
             CGFloat area = s.width * s.height;
             if (area > *bestArea) {
                 *bestArea = area;
@@ -112,14 +112,28 @@ static void WGPFindSearchBgBox(UIView *node, UIView *bar, CGFloat winW, NSUInteg
     }
 }
 
+static BOOL WGPHasVisibleWCSearchBarSibling(UIView *field) {
+    Class wcCls = NSClassFromString(@"WCSearchBar");
+    if (!wcCls) return NO;
+    UIView *p = field.superview;
+    for (int up = 0; up < 3 && p; up++, p = p.superview) {
+        if ([p isKindOfClass:wcCls] && !p.hidden && p.alpha > 0.01) return YES;
+        for (UIView *sib in p.subviews) {
+            if (sib != field && [sib isKindOfClass:wcCls] && !sib.hidden && sib.alpha > 0.01) return YES;
+        }
+        if ([p isKindOfClass:UISearchBar.class]) break;
+    }
+    return NO;
+}
+
 static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
     if (!field || !bar) return field;
     CGFloat winW = bar.window ? bar.window.bounds.size.width : 430;
     UIView *best = field;
     for (UIView *p = field.superview; p && p != bar; p = p.superview) {
-        if (!WGPGeometry(p) || !WGPAvailable(p)) break;
+        if (!WGPGeometry(p) || !WGPSearchAvailable(p)) break;
         CGSize s = p.bounds.size;
-        if (s.height <= 60 && s.width >= field.bounds.size.width && s.width <= winW - 32) {
+        if (s.height <= 60 && s.width >= field.bounds.size.width && s.width <= winW - 8) {
             best = p;
         }
     }
@@ -128,7 +142,7 @@ static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
 
 static UIView *WGPSearchRoot(UIView *bar) {
     if ([bar isKindOfClass:UITextField.class]) {
-        if (WGPAncestor(bar, @"WCSearchBar")) return nil;
+        if (WGPAncestor(bar, @"WCSearchBar") || WGPHasVisibleWCSearchBarSibling(bar)) return nil;
         CGSize s = bar.bounds.size;
         return (WGPGeometry(bar) && WGPSearchAvailable(bar) && s.width >= 72 && s.height >= 20 && s.height <= 96) ? bar : nil;
     }
@@ -141,18 +155,18 @@ static UIView *WGPSearchRoot(UIView *bar) {
         if (WGPIs(f, @"UISearchTextField") || WGPIs(f, @"UISearchBarTextField")) return nil;
         return WGPSearchBoxForField(f, bar);
     }
-    // For WCSearchBar / WCWebSearchBar: first find the actual outer rounded gray search box
-    // (whether it is an ancestor or a sibling background view of the text field).
+    // For WCSearchBar / WCWebSearchBar: first find the actual outer rounded search pill
+    // (including home WCSearchBar's 406x33 white UIView nested inside two UIStackViews).
     CGFloat winW = bar.window ? bar.window.bounds.size.width : 430;
     UIView *grayBox = nil;
     CGFloat bestArea = 0;
-    WGPFindSearchBgBox(bar, bar, winW, 4, &grayBox, &bestArea);
-    if (grayBox && WGPAvailable(grayBox)) return grayBox;
+    WGPFindSearchBgBox(bar, bar, winW, 6, &grayBox, &bestArea);
+    if (grayBox && WGPSearchAvailable(grayBox)) return grayBox;
     // Fallback: climb from textField/textView without wrapping the full-width bar.
     UIView *tf = WGPIvarView(bar, "_textField") ?: WGPIvarView(bar, "_textView");
     if (!tf) tf = WGPChild(bar, @"textField") ?: WGPChild(bar, @"textView");
     if (!tf) tf = WGPFieldDescendant(bar, UITextField.class, 6);
-    if (tf && WGPGeometry(tf) && WGPAvailable(tf)) {
+    if (tf && WGPGeometry(tf) && WGPSearchAvailable(tf)) {
         return WGPSearchBoxForField(tf, bar);
     }
     return nil;
@@ -868,13 +882,15 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
 static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     UIView *host = b.host;
     UIView *parent = host.superview;
-    BOOL inlineSearchBar = (role == WGPSearch && ([owner isKindOfClass:UISearchBar.class] || [owner isKindOfClass:UITextField.class]));
+    BOOL inlineSearchBar = (role == WGPSearch && ([owner isKindOfClass:UISearchBar.class] ||
+                                                  [owner isKindOfClass:UITextField.class] ||
+                                                  [parent isKindOfClass:UIStackView.class]));
     BOOL sibling = role != WGPBar && !inlineSearchBar && parent && ![parent isKindOfClass:UIWindow.class];
     UIView *container = sibling ? parent : host;
     if (role == WGPSearch) {
         if (host.clipsToBounds) host.clipsToBounds = NO;
         UIView *clipAnc = parent;
-        for (int up = 0; up < 3 && clipAnc && ![clipAnc isKindOfClass:UIWindow.class] &&
+        for (int up = 0; up < 4 && clipAnc && ![clipAnc isKindOfClass:UIWindow.class] &&
              ![clipAnc isKindOfClass:UIScrollView.class] && ![clipAnc isKindOfClass:UITableViewCell.class];
              up++, clipAnc = clipAnc.superview) {
             if (clipAnc.clipsToBounds) clipAnc.clipsToBounds = NO;
