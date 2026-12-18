@@ -127,6 +127,11 @@ static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
 }
 
 static UIView *WGPSearchRoot(UIView *bar) {
+    if ([bar isKindOfClass:UITextField.class]) {
+        if (WGPAncestor(bar, @"WCSearchBar")) return nil;
+        CGSize s = bar.bounds.size;
+        return (WGPGeometry(bar) && WGPAvailable(bar) && s.width >= 72 && s.height >= 20 && s.height <= 96) ? bar : nil;
+    }
     if ([bar isKindOfClass:UISearchBar.class]) {
         UIView *f = WGPChild(bar, @"getTextField");
         if (![f isKindOfClass:UITextField.class]) f = WGPChild(bar, @"searchTextField");
@@ -218,16 +223,7 @@ static void WGPFadeLeaf(WGPBinding *b, UIView *v) {
     v.alpha = 0;
 }
 
-static void WGPLockSearchBg(WGPBinding *b, UIView *v) {
-    if (!v || [v isKindOfClass:WGPPlatter.class] || WGPExcluded(v)) return;
-    if (!b.faded) b.faded = [NSMapTable weakToStrongObjectsMapTable];
-    if (![b.faded objectForKey:v]) [b.faded setObject:@(v.alpha > 0.01 ? v.alpha : 1.0) forKey:v];
-    objc_setAssociatedObject(v, &kLockedAlpha, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (v.alpha > 0.001) v.alpha = 0.0;
-    if (v.layer.opacity > 0.001f) v.layer.opacity = 0.0f;
-}
-
-static void WGPLockSearchBgTree(WGPBinding *b, UIView *node, NSUInteger depth) {
+static void WGPClearSearchBgTree(WGPBinding *b, UIView *node, NSUInteger depth) {
     if (!node || !depth || [node isKindOfClass:WGPPlatter.class] || WGPExcluded(node)) return;
     if (node.subviews.count > 40) return;
     for (UIView *sub in node.subviews) {
@@ -240,9 +236,9 @@ static void WGPLockSearchBgTree(WGPBinding *b, UIView *node, NSUInteger depth) {
             ([n containsString:@"Backdrop"] && !sub.subviews.count)) {
             WGPClearSkin(b, sub);
             if ([sub isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)sub);
-            WGPLockSearchBg(b, sub);
+            WGPFadeLeaf(b, sub);
         } else {
-            WGPLockSearchBgTree(b, sub, depth - 1);
+            WGPClearSearchBgTree(b, sub, depth - 1);
         }
     }
 }
@@ -418,15 +414,9 @@ static void WGPRestoreBackgrounds(WGPBinding *b) {
     for (UIImageView *v in b.images.keyEnumerator) {
         if (!v.image) v.image = [b.images objectForKey:v];
     }
-    BOOL prevUnlock = gWGPUnlockingAlpha;
-    gWGPUnlockingAlpha = YES;
     for (UIView *v in b.faded.keyEnumerator) {
-        objc_setAssociatedObject(v, &kLockedAlpha, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        CGFloat origA = [b.faded objectForKey:v].doubleValue;
-        if (v.alpha < 0.01) v.alpha = origA;
-        if (v.layer.opacity < 0.01f) v.layer.opacity = (float)origA;
+        if (v.alpha == 0) v.alpha = [b.faded objectForKey:v].doubleValue;
     }
-    gWGPUnlockingAlpha = prevUnlock;
     for (UILabel *l in b.labelColors.keyEnumerator) {
         l.textColor = [b.labelColors objectForKey:l];
     }
@@ -833,15 +823,20 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         UIView *innerTf = [host isKindOfClass:UITextField.class] ? host : WGPFieldDescendant(host, UITextField.class, 4);
         if (innerTf) {
             WGPClearSkin(b, innerTf);
-            WGPLockSearchBgTree(b, innerTf, 3);
+            WGPClearSearchBgTree(b, innerTf, 3);
         }
         WGPClearSubtreeSkins(b, host, host, 3);
-        if (![owner isKindOfClass:UISearchBar.class]) {
+        if (![owner isKindOfClass:UISearchBar.class] && ![owner isKindOfClass:UITextField.class]) {
             WGPClearSubtreeSkins(b, owner, host, 4);
         }
-        for (UIView *p = host; p && p != owner; p = p.superview) {
+        UIView *p = host;
+        for (int up = 0; up < 3 && p; up++, p = p.superview) {
             UIView *sup = p.superview;
-            if (!sup || sup.subviews.count > 80) break;
+            if (!sup || [sup isKindOfClass:UIWindow.class] || [sup isKindOfClass:UIScrollView.class] ||
+                [sup isKindOfClass:UITableViewCell.class] || sup.subviews.count > 80) break;
+            if ([owner isKindOfClass:UITextField.class] && [sup isKindOfClass:UISearchBar.class]) {
+                WGPClearSkin(b, sup);
+            }
             for (UIView *cand in sup.subviews) {
                 if (cand == host || cand == p || [host isDescendantOfView:cand] ||
                     [cand isKindOfClass:UIControl.class] || [cand isKindOfClass:UIVisualEffectView.class] ||
@@ -852,11 +847,12 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
                     (!cand.subviews.count && [cand isKindOfClass:UIImageView.class])) {
                     WGPClearSkin(b, cand);
                     if ([cand isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)cand);
-                    if ([n containsString:@"SearchBarBackground"] || [n containsString:@"SearchFieldBackground"] || !cand.subviews.count) {
-                        WGPLockSearchBg(b, cand);
+                    if (!cand.subviews.count || [n containsString:@"SearchBarBackground"] || [n containsString:@"SearchFieldBackground"]) {
+                        WGPFadeLeaf(b, cand);
                     }
                 }
             }
+            if (p == owner && ![owner isKindOfClass:UITextField.class]) break;
         }
     }
 }
@@ -864,7 +860,7 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
 static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     UIView *host = b.host;
     UIView *parent = host.superview;
-    BOOL inlineSearchBar = (role == WGPSearch && [owner isKindOfClass:UISearchBar.class]);
+    BOOL inlineSearchBar = (role == WGPSearch && ([owner isKindOfClass:UISearchBar.class] || [owner isKindOfClass:UITextField.class]));
     BOOL sibling = role != WGPBar && !inlineSearchBar && parent && ![parent isKindOfClass:UIWindow.class];
     UIView *container = sibling ? parent : host;
     if (inlineSearchBar && host.clipsToBounds) host.clipsToBounds = NO;
