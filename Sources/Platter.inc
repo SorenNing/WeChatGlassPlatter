@@ -409,11 +409,6 @@ static void WGPRestoreBackgrounds(WGPBinding *b) {
             }
         }
     }
-    if (b.clearedBorderStyle && [b.host isKindOfClass:UITextField.class]) {
-        UITextField *tf = (UITextField *)b.host;
-        tf.borderStyle = b.savedBorderStyle;
-        if (b.savedTextFieldBg && !tf.background) tf.background = b.savedTextFieldBg;
-    }
 }
 
 static CGRect WGPContentRect(UIView *root, UIView *host, CGRect current, NSUInteger depth) {
@@ -662,18 +657,9 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             }
         }
     }
-    if ([host isKindOfClass:UITextField.class]) {
-        UITextField *tf = (UITextField *)host;
-        if (tf.borderStyle != UITextBorderStyleNone || tf.background) {
-            if (!b.clearedBorderStyle) {
-                b.savedBorderStyle = tf.borderStyle;
-                b.savedTextFieldBg = tf.background;
-                b.clearedBorderStyle = YES;
-            }
-            tf.borderStyle = UITextBorderStyleNone;
-            tf.background = nil;
-        }
-    }
+    // Never mutate UITextField.background or borderStyle on iOS 17: switching the
+    // internal provider to _UITextFieldNoBackgroundProvider crashes UISearchBar
+    // with -[_UITextFieldNoBackgroundProvider backgroundView] unrecognized selector.
     if (role == WGPButton) {
         UIImageView *iconView = [host isKindOfClass:UIButton.class] ? ((UIButton *)host).imageView : nil;
         for (UIView *child in host.subviews) {
@@ -856,10 +842,6 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         UIView *innerTf = [host isKindOfClass:UITextField.class] ? host : WGPFieldDescendant(host, UITextField.class, 4);
         if (innerTf) {
             WGPClearSkin(b, innerTf);
-            if ([innerTf isKindOfClass:UITextField.class]) {
-                ((UITextField *)innerTf).borderStyle = UITextBorderStyleNone;
-                ((UITextField *)innerTf).background = nil;
-            }
             for (UIView *sub in innerTf.subviews) {
                 NSString *n = NSStringFromClass(sub.class);
                 if ([n containsString:@"SearchFieldBackground"] || [n containsString:@"RoundedRectBackground"] ||
@@ -906,7 +888,7 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     CGRect rect = role == WGPButton ? WGPButtonFrame(host, &isCircle) : host.bounds;
     WGPPlatter *p = b.platter;
     if (CGRectIsNull(rect) || CGRectIsEmpty(rect)) {
-        if (p) p.hidden = YES;
+        if (p) [p wgp_setHidden:YES];
         return;
     }
     CGFloat radius = host.layer.cornerRadius;
@@ -915,7 +897,7 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     if (role == WGPButton && !WGPInNavBar(host) && parent.window) {
         CGRect wf = [parent convertRect:frame toView:parent.window];
         if (CGRectGetMinX(wf) < -4 || CGRectGetMaxX(wf) > parent.window.bounds.size.width + 4) {
-            if (p) p.hidden = YES;
+            if (p) [p wgp_setHidden:YES];
             return;
         }
     }
@@ -966,8 +948,8 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         if (p.superview != container) [container insertSubview:p atIndex:0];
         else if (container.subviews.firstObject != p) [container sendSubviewToBack:p];
     }
-    if (p.hidden) p.hidden = NO;
-    if (p.alpha != host.alpha) p.alpha = host.alpha;
+    if (p.hidden) [p wgp_setHidden:NO];
+    if (p.alpha != host.alpha) [p wgp_setAlpha:host.alpha];
     WGPDisableNative(b);
     WGPPlainBase(b, owner, role);
     [b.glass drawOn:p rect:p.bounds radius:radius];

@@ -17,10 +17,19 @@ typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned 
 
 // One persistent, non-interactive surface per target. The rim stays outside
 // the clipped body. Its owner, never the window, controls lifetime.
+@interface WGPPlatterEffectView : UIVisualEffectView
+@end
+@implementation WGPPlatterEffectView
+- (void)setAlpha:(CGFloat)alpha { (void)alpha; [super setAlpha:1.0]; }
+- (void)setHidden:(BOOL)hidden { (void)hidden; [super setHidden:NO]; }
+@end
+
 @interface WGPPlatter : UIView
 @property(nonatomic,strong) UIVisualEffectView *body;
 @property(nonatomic,weak) UIView *owner;
 @property(nonatomic) UIUserInterfaceStyle style;
+- (void)wgp_setHidden:(BOOL)hidden;
+- (void)wgp_setAlpha:(CGFloat)alpha;
 @end
 @implementation WGPPlatter
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -28,7 +37,7 @@ typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned 
         self.userInteractionEnabled = NO;
         self.accessibilityElementsHidden = YES;
         self.opaque = NO;
-        _body = [[UIVisualEffectView alloc] initWithEffect:nil];
+        _body = [[WGPPlatterEffectView alloc] initWithEffect:nil];
         _body.clipsToBounds = YES;
         _body.userInteractionEnabled = NO;
         _body.frame = self.bounds;
@@ -37,6 +46,11 @@ typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned 
     }
     return self;
 }
+// Guard against third-party tweaks (e.g. GlassSystemUI) hiding or zeroing our platter.
+- (void)setHidden:(BOOL)hidden { (void)hidden; }
+- (void)setAlpha:(CGFloat)alpha { (void)alpha; }
+- (void)wgp_setHidden:(BOOL)hidden { [super setHidden:hidden]; }
+- (void)wgp_setAlpha:(CGFloat)alpha { [super setAlpha:alpha]; }
 - (void)didMoveToSuperview {
     [super didMoveToSuperview];
     if (!self.superview && self.owner.window) [self.owner setNeedsLayout];
@@ -66,9 +80,6 @@ static char kBinding, kClaim, kBusy, kShift;
 @property(nonatomic,strong) NSMapTable<UIView *, UIColor *> *tintColors;
 @property(nonatomic,strong) UIBackgroundConfiguration *savedButtonBackground;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *, UIImage *> *savedButtonBgImages;
-@property(nonatomic) UITextBorderStyle savedBorderStyle;
-@property(nonatomic,strong) UIImage *savedTextFieldBg;
-@property(nonatomic) BOOL clearedBorderStyle;
 @property(nonatomic) BOOL clearedConfigBackground;
 @property(nonatomic) BOOL nativeCleared;
 @property(nonatomic) UIUserInterfaceStyle style;
@@ -351,7 +362,7 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
     WGPBinding *b = objc_getAssociatedObject(owner,&kBinding);
     if (!owner.window) return;
     if (owner.hidden || owner.alpha < 0.01) {
-        if (b.platter) b.platter.hidden = YES;
+        if (b.platter) [b.platter wgp_setHidden:YES];
         return;
     }
     if (role == WGPButton && WGPIs(owner,@"NewMainFrameRightTopMenuBtn")) {
@@ -453,7 +464,7 @@ static void WGPWatchVisibility(Class cls) {
             ((void (*)(id,SEL,BOOL))origH)(v, @selector(setHidden:), hidden);
             if (!NSThread.isMainThread) return;
             WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
-            if (b.platter) b.platter.hidden = hidden || v.alpha < 0.05;
+            if (b.platter) [b.platter wgp_setHidden:(hidden || v.alpha < 0.05)];
             if (!hidden && v.window && (!b || !b.platter)) [v setNeedsLayout];
         });
         if (repH) class_replaceMethod(cls, @selector(setHidden:), repH, method_getTypeEncoding(hm));
@@ -466,8 +477,8 @@ static void WGPWatchVisibility(Class cls) {
             if (!NSThread.isMainThread) return;
             WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
             if (b.platter) {
-                b.platter.alpha = alpha;
-                b.platter.hidden = v.hidden || alpha < 0.05;
+                [b.platter wgp_setAlpha:alpha];
+                [b.platter wgp_setHidden:(v.hidden || alpha < 0.05)];
             } else if (alpha >= 0.05 && !v.hidden && v.window) {
                 [v setNeedsLayout];
             }
