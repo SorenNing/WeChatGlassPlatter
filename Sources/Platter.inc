@@ -96,7 +96,8 @@ static void WGPFindSearchBgBox(UIView *node, UIView *bar, CGFloat winW, NSUInteg
         ![node isKindOfClass:UITextField.class] && ![node isKindOfClass:UITextView.class] && WGPGeometry(node)) {
         CGSize s = node.bounds.size;
         CGRect inBar = [node convertRect:node.bounds toView:bar];
-        BOOL styled = WGPHasVisibleFill(node) || node.layer.cornerRadius >= 4 || [node isKindOfClass:UIImageView.class];
+        BOOL alreadyOwned = (objc_getAssociatedObject(node, &kClaim) != nil);
+        BOOL styled = alreadyOwned || WGPHasVisibleFill(node) || node.layer.cornerRadius >= 4 || [node isKindOfClass:UIImageView.class];
         if (styled && s.width >= MAX(160, bar.bounds.size.width * 0.50) && s.width <= winW - 8 &&
             s.height >= 28 && s.height <= 60 && CGRectGetMinX(inBar) >= -4) {
             CGFloat area = s.width * s.height;
@@ -193,6 +194,12 @@ static BOOL WGPCoversField(UIView *item, UIView *field) {
 
 static BOOL WGPHasVisibleFill(UIView *v) {
     if (!v) return NO;
+    WGPClaim *claim = objc_getAssociatedObject(v, &kClaim);
+    WGPBinding *cb = claim.binding;
+    if (cb && ([cb.fills objectForKey:v] || [cb.borders objectForKey:v] ||
+               cb.savedButtonBgImages.count || cb.clearedConfigBackground)) {
+        return YES;
+    }
     UIColor *fill = v.backgroundColor;
     if (fill && CGColorGetAlpha([fill resolvedColorWithTraitCollection:v.traitCollection].CGColor) > 0.02) return YES;
     if (v.layer.backgroundColor && CGColorGetAlpha(v.layer.backgroundColor) > 0.02) return YES;
