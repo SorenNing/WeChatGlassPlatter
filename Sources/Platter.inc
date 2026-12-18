@@ -1,7 +1,8 @@
 // Included by WeChatGlassPlatter.m after carrier helpers and WGPFrameMatches.
-// 0.1.4: exact centered circles, full search-box container matching, deep chat
-// input white-box removal, 4-state button background clearing, clipsToBounds
-// menu safety, and transparent list-item filtering.
+// 0.1.7: exact full-container search box matching (home MMUISearchBar & global
+// WCSearchBar), safe background clearing, and no duplicate glass inside search.
+
+static BOOL WGPHasVisibleFill(UIView *v);
 
 static UIView *WGPAncestor(UIView *v, NSString *name) {
     Class cls = NSClassFromString(name);
@@ -78,22 +79,40 @@ static UIView *WGPEditorForTool(UIView *tool) {
     return grow;
 }
 
+static BOOL WGPInsideSearchBox(UIView *v) {
+    UIView *bar = WGPAncestor(v, @"WCSearchBar") ?: WGPAncestor(v, @"UISearchBar");
+    if (!bar) return NO;
+    // Keep external left/right navigation bar items (e.g. "<" back button) glassed.
+    UIView *leftItem = WGPIvarView(bar, "_leftBarButtonItem") ?: WGPChild(bar, @"leftBarButtonItem");
+    if (leftItem && (v == leftItem || [v isDescendantOfView:leftItem])) return NO;
+    UIView *rightItem = WGPIvarView(bar, "_rightBarButtonItem") ?: WGPChild(bar, @"rightBarButtonItem");
+    if (rightItem && (v == rightItem || [v isDescendantOfView:rightItem])) return NO;
+    // If the button sits inside _searchBoxContainer / _searchBox or horizontally overlaps the search field,
+    // it belongs inside the outer search platter (e.g. voice mic inside WCSearchBar).
+    UIView *box = WGPIvarView(bar, "_searchBoxContainer") ?: WGPIvarView(bar, "_searchBox");
+    if (box && [v isDescendantOfView:box]) return YES;
+    return [bar isKindOfClass:UISearchBar.class];
+}
+
 static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
     if (!field || !bar) return field;
-    // Climb to the enclosing rounded search box that wraps both the magnifier
-    // icon and UITextField. Allow wide search bars that extend near the screen edge.
-    UIView *best = field;
+    UIView *icon = WGPIvarView(bar, "_leftIconView") ?: WGPChild(bar, @"leftIconView");
+    UIView *leftItem = WGPIvarView(bar, "_leftBarButtonItem") ?: WGPChild(bar, @"leftBarButtonItem");
+    UIView *enclosing = nil;
+    UIView *colored = nil;
     CGFloat winW = bar.window ? bar.window.bounds.size.width : 430;
-    for (UIView *p = field.superview; p && p != bar; p = p.superview) {
+    for (UIView *p = field.superview; p; p = p.superview) {
         if (!WGPGeometry(p) || !WGPAvailable(p)) break;
+        if (leftItem && [leftItem isDescendantOfView:p]) break;
         CGSize s = p.bounds.size;
-        if (s.height <= 56 && s.width >= field.bounds.size.width && s.width <= winW - 8) {
-            best = p;
-        } else {
-            break;
+        if (s.height <= 60 && s.width >= field.bounds.size.width && s.width <= winW - 8) {
+            BOOL wrapsIcon = !icon || icon.hidden || [icon isDescendantOfView:p];
+            if (wrapsIcon && !enclosing) enclosing = p;
+            if (wrapsIcon && (WGPHasVisibleFill(p) || p.layer.cornerRadius >= 4)) colored = p;
         }
+        if (p == bar) break;
     }
-    return best;
+    return colored ?: enclosing ?: field;
 }
 
 static UIView *WGPSearchRoot(UIView *bar) {
@@ -101,24 +120,32 @@ static UIView *WGPSearchRoot(UIView *bar) {
         UIView *f = WGPChild(bar, @"getTextField");
         if (![f isKindOfClass:UITextField.class]) f = WGPChild(bar, @"searchTextField");
         if (![f isKindOfClass:UITextField.class]) f = WGPFieldDescendant(bar, UITextField.class, 5);
-        if (!WGPFieldSize(f, bar, YES)) return nil;
-        return WGPSearchBoxForField(f, bar);
+        return WGPFieldSize(f, bar, YES) ? f : nil;
     }
-    // Prefer _searchBoxContainer (wraps magnifier + textField + background color), then _searchBox.
+    // For WCSearchBar / WCWebSearchBar: locate the real text field first, then climb to the
+    // enclosing search-box container that wraps magnifier + textField + mic (excluding back button).
+    UIView *tf = WGPIvarView(bar, "_textField") ?: WGPIvarView(bar, "_textView");
+    if (!tf) tf = WGPChild(bar, @"textField") ?: WGPChild(bar, @"textView");
+    if (!tf) tf = WGPFieldDescendant(bar, UITextField.class, 6);
+    if (tf && WGPGeometry(tf) && WGPAvailable(tf)) {
+        UIView *box = WGPSearchBoxForField(tf, bar);
+        if (box && WGPGeometry(box) && box.bounds.size.height <= 60 && box.bounds.size.width >= 100) {
+            return box;
+        }
+    }
     const char *ivars[] = {"_searchBoxContainer", "_searchBox", "_textField", "_textView"};
     for (size_t i = 0; i < sizeof(ivars) / sizeof(ivars[0]); i++) {
         UIView *box = WGPIvarView(bar, ivars[i]);
         if (!WGPFieldSize(box, bar, YES)) continue;
-        if (box.bounds.size.height > 56) continue;
+        if (box.bounds.size.height > 60) continue;
         return [box isKindOfClass:UITextField.class] ? WGPSearchBoxForField(box, bar) : box;
     }
     for (NSString *key in @[@"searchBoxContainer", @"searchBox", @"textField", @"textView"]) {
         UIView *box = WGPChild(bar, key);
         if (!WGPFieldSize(box, bar, YES)) continue;
-        if (box.bounds.size.height > 56) continue;
+        if (box.bounds.size.height > 60) continue;
         return [box isKindOfClass:UITextField.class] ? WGPSearchBoxForField(box, bar) : box;
     }
-    UIView *tf = WGPFieldDescendant(bar, UITextField.class, 5);
     return WGPFieldSize(tf, bar, YES) ? WGPSearchBoxForField(tf, bar) : nil;
 }
 
@@ -758,11 +785,27 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         }
     }
     if (role == WGPSearch) {
-        // Clear owner (bar itself), _searchBox, _searchBoxContainer and every ancestor up to owner.
+        // Clear owner (bar itself), _searchBox, _searchBoxContainer, backgroundImageView and ancestors.
         WGPClearSkin(b, owner);
         SEL boxColorSel = NSSelectorFromString(@"setSearchBoxContainerColor:");
         if ([owner respondsToSelector:boxColorSel]) {
             ((void (*)(id,SEL,id))objc_msgSend)(owner, boxColorSel, UIColor.clearColor);
+        }
+        SEL tfColorSel = NSSelectorFromString(@"setTextFieldColor:");
+        if ([owner respondsToSelector:tfColorSel]) {
+            ((void (*)(id,SEL,id))objc_msgSend)(owner, tfColorSel, UIColor.clearColor);
+        }
+        UIView *webBg = WGPChild(owner, @"backgroundImageView");
+        if (webBg && webBg != host && ![host isDescendantOfView:webBg]) {
+            WGPClearSkin(b, webBg);
+            if ([webBg isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)webBg);
+            if (!webBg.subviews.count) WGPFadeLeaf(b, webBg);
+        }
+        UIView *barBg = WGPChild(owner, @"getSearchBarBackground");
+        if (barBg && barBg != host && ![host isDescendantOfView:barBg]) {
+            WGPClearSkin(b, barBg);
+            if ([barBg isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)barBg);
+            if (!barBg.subviews.count) WGPFadeLeaf(b, barBg);
         }
         UIView *boxContainer = WGPIvarView(owner, "_searchBoxContainer");
         if (boxContainer) WGPClearSkin(b, boxContainer);
@@ -770,10 +813,41 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         if (searchBox) WGPClearSkin(b, searchBox);
         UIView *rootStack = WGPIvarView(owner, "_rootStackView");
         if (rootStack) WGPClearSkin(b, rootStack);
+        // Clear thin gray header wrapper directly behind MMUISearchBar / WCSearchBar (e.g. home search bar strip).
+        UIView *barSup = owner.superview;
+        if (barSup && ![barSup isKindOfClass:UIScrollView.class] && ![barSup isKindOfClass:UITableViewCell.class] &&
+            ![barSup isKindOfClass:UINavigationBar.class] && ![barSup isKindOfClass:UIWindow.class] &&
+            barSup.bounds.size.height <= 76) {
+            WGPClearSkin(b, barSup);
+        }
         for (UIView *p = host.superview; p && p != owner; p = p.superview) {
             WGPClearSkin(b, p);
         }
-        UIView *innerTf = [host isKindOfClass:UITextField.class] ? host : WGPFieldDescendant(host, UITextField.class, 3);
+        // Clear full-width UISearchBarBackground / _UISearchBarBackground inside UISearchBar without hiding containers.
+        if ([owner isKindOfClass:UISearchBar.class]) {
+            ((UISearchBar *)owner).barTintColor = UIColor.clearColor;
+            for (UIView *sub in owner.subviews) {
+                if (sub == host || [sub isKindOfClass:WGPPlatter.class]) continue;
+                NSString *sn = NSStringFromClass(sub.class);
+                if ([sn containsString:@"SearchBarBackground"]) {
+                    WGPClearSkin(b, sub);
+                    if ([sub isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)sub);
+                    if (!sub.subviews.count) WGPFadeLeaf(b, sub);
+                } else if (![sub isKindOfClass:UIControl.class]) {
+                    WGPClearSkin(b, sub);
+                    for (UIView *sub2 in sub.subviews) {
+                        if (sub2 == host || [host isDescendantOfView:sub2] || [sub2 isKindOfClass:WGPPlatter.class]) continue;
+                        NSString *sn2 = NSStringFromClass(sub2.class);
+                        if ([sn2 containsString:@"SearchBarBackground"]) {
+                            WGPClearSkin(b, sub2);
+                            if ([sub2 isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)sub2);
+                            if (!sub2.subviews.count) WGPFadeLeaf(b, sub2);
+                        }
+                    }
+                }
+            }
+        }
+        UIView *innerTf = [host isKindOfClass:UITextField.class] ? host : WGPFieldDescendant(host, UITextField.class, 4);
         if (innerTf) {
             WGPClearSkin(b, innerTf);
             if ([innerTf isKindOfClass:UITextField.class]) {
@@ -782,7 +856,9 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             }
             for (UIView *sub in innerTf.subviews) {
                 NSString *n = NSStringFromClass(sub.class);
-                if ([n containsString:@"Background"] || [n containsString:@"Backdrop"]) {
+                if ([n containsString:@"SearchFieldBackground"] || [n containsString:@"RoundedRectBackground"] ||
+                    ([n containsString:@"Background"] && !sub.subviews.count) ||
+                    ([n containsString:@"Backdrop"] && !sub.subviews.count)) {
                     WGPClearSkin(b, sub);
                     if ([sub isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)sub);
                     WGPFadeLeaf(b, sub);
@@ -794,16 +870,17 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             UIView *sup = p.superview;
             if (!sup || sup.subviews.count > 80) break;
             for (UIView *cand in sup.subviews) {
-                if (cand == host || cand == p || [cand isKindOfClass:UIControl.class] ||
-                    [cand isKindOfClass:UIVisualEffectView.class] || [cand isKindOfClass:WGPPlatter.class] ||
-                    !WGPCoversField(cand, host)) continue;
+                if (cand == host || cand == p || [host isDescendantOfView:cand] ||
+                    [cand isKindOfClass:UIControl.class] || [cand isKindOfClass:UIVisualEffectView.class] ||
+                    [cand isKindOfClass:WGPPlatter.class]) continue;
                 NSString *n = NSStringFromClass(cand.class);
-                if ([n containsString:@"SearchFieldBackground"] || [n containsString:@"SearchBackground"] ||
-                    [n containsString:@"SearchBarBackground"] || [n containsString:@"Background"] ||
+                BOOL isBarBg = [n containsString:@"SearchBarBackground"] || [n containsString:@"SearchFieldBackground"];
+                if (!isBarBg && !WGPCoversField(cand, host)) continue;
+                if (isBarBg || [n containsString:@"SearchBackground"] || [n containsString:@"Background"] ||
                     (!cand.subviews.count && [cand isKindOfClass:UIImageView.class])) {
                     WGPClearSkin(b, cand);
                     if ([cand isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)cand);
-                    WGPFadeLeaf(b, cand);
+                    if (!cand.subviews.count || isBarBg) WGPFadeLeaf(b, cand);
                 }
             }
         }

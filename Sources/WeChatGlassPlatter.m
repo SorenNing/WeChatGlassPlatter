@@ -368,7 +368,8 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
         return;
     }
     if (!WGPAvailable(owner) ||
-        (role == WGPButton && WGPInsideMenu(owner)) ||
+        (role == WGPButton && (WGPInsideMenu(owner) || WGPInsideSearchBox(owner))) ||
+        (role == WGPChat && WGPInsideSearchBox(owner)) ||
         (role == WGPButton && WGPIs(owner,@"_UIButtonBarButton") && !WGPBarItemEligible(owner))) {
         WGPRelease(owner,b); return;
     }
