@@ -553,10 +553,12 @@ void WGPInstall(void) {
         ![[bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqual:@"8.0.81"]) return;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        Class searchFieldCls = NSClassFromString(@"UISearchTextField");
-        if (searchFieldCls && [searchFieldCls isSubclassOfClass:UIView.class]) {
-            WGPWatch(searchFieldCls,@selector(layoutSubviews),WGPSearch);
-            WGPWatch(searchFieldCls,@selector(didMoveToWindow),WGPSearch);
+        for (NSString *sfName in @[@"UISearchTextField", @"UISearchBarTextField"]) {
+            Class searchFieldCls = NSClassFromString(sfName);
+            if (searchFieldCls && [searchFieldCls isSubclassOfClass:UIView.class]) {
+                WGPWatch(searchFieldCls,@selector(layoutSubviews),WGPSearch);
+                WGPWatch(searchFieldCls,@selector(didMoveToWindow),WGPSearch);
+            }
         }
         WGPRegister(WGPBar,@[@"MMUINavigationBar",@"WCCustomNavigationBar",@"MMPageSheetNavigationBar"]);
         WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"MMBarItemCustomView",@"WCCustomNavigationBarItemContentView",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",

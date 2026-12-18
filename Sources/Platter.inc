@@ -544,7 +544,7 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
         return;
     }
     if (role == WGPSearch) {
-        *rect = CGRectInset(*rect, -2.0, -2.0);
+        *rect = CGRectInset(*rect, -3.0, -3.0);
         *radius = MIN(rect->size.width, rect->size.height) / 2;
         return;
     }
@@ -861,7 +861,8 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
 static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     UIView *host = b.host;
     UIView *parent = host.superview;
-    BOOL sibling = role != WGPBar && parent && ![parent isKindOfClass:UIWindow.class];
+    BOOL inlineSearchBar = (role == WGPSearch && ([owner isKindOfClass:UISearchBar.class] || [owner isKindOfClass:UITextField.class]));
+    BOOL sibling = role != WGPBar && !inlineSearchBar && parent && ![parent isKindOfClass:UIWindow.class];
     UIView *container = sibling ? parent : host;
     if (role == WGPSearch) {
         if (host.clipsToBounds) host.clipsToBounds = NO;
@@ -883,6 +884,9 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     CGFloat radius = host.layer.cornerRadius;
     WGPExpandGlass(role, &rect, &radius);
     CGRect frame = sibling ? [host convertRect:rect toView:parent] : rect;
+    if (inlineSearchBar) {
+        radius = MIN(frame.size.width, frame.size.height) / 2;
+    }
     if (role == WGPButton && !WGPInNavBar(host) && parent.window) {
         CGRect wf = [parent convertRect:frame toView:parent.window];
         if (CGRectGetMinX(wf) < -4 || CGRectGetMaxX(wf) > parent.window.bounds.size.width + 4) {
