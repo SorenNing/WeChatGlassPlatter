@@ -853,6 +853,12 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         if (rootStack) WGPClearSkin(b, rootStack);
         for (UIView *p = host.superview; p && p != owner; p = p.superview) {
             WGPClearSkin(b, p);
+            if (p.clipsToBounds) p.clipsToBounds = NO;
+            [b lockSkinView:p];
+        }
+        if (host != owner) {
+            if (host.clipsToBounds) host.clipsToBounds = NO;
+            [b lockSkinView:host];
         }
         UIView *innerTf = [host isKindOfClass:UITextField.class] ? host : WGPFieldDescendant(host, UITextField.class, 4);
         if (innerTf) {

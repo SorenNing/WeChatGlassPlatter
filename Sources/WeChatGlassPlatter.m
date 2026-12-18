@@ -47,7 +47,7 @@ typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned 
         [self.owner setNeedsLayout];
 }
 @end
-static char kBinding, kClaim, kBusy, kShift;
+static char kBinding, kClaim, kBusy, kShift, kSkinObs;
 
 @interface WGPBinding : NSObject
 @property(nonatomic,weak) UIView *host;
@@ -64,13 +64,77 @@ static char kBinding, kClaim, kBusy, kShift;
 @property(nonatomic,strong) NSMapTable<UILabel *, UIColor *> *labelColors;
 @property(nonatomic,strong) NSMapTable<UIButton *, UIColor *> *btnTitleColors;
 @property(nonatomic,strong) NSMapTable<UIView *, UIColor *> *tintColors;
+@property(nonatomic,strong) NSMutableArray<UIView *> *lockedSkins;
+@property(nonatomic) BOOL lockingSkin;
 @property(nonatomic,strong) UIBackgroundConfiguration *savedButtonBackground;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *, UIImage *> *savedButtonBgImages;
 @property(nonatomic) BOOL clearedConfigBackground;
 @property(nonatomic) BOOL nativeCleared;
 @property(nonatomic) UIUserInterfaceStyle style;
+- (void)lockSkinView:(UIView *)view;
+- (void)unlockSkins;
 @end
 @implementation WGPBinding
+- (void)lockSkinView:(UIView *)view {
+    if (!view || [view isKindOfClass:UIVisualEffectView.class] || [view isKindOfClass:WGPPlatter.class]) return;
+    if (!_lockedSkins) _lockedSkins = [NSMutableArray new];
+    if ([_lockedSkins containsObject:view]) return;
+    [_lockedSkins addObject:view];
+    [view addObserver:self forKeyPath:@"backgroundColor" options:NSKeyValueObservingOptionNew context:&kSkinObs];
+    [view addObserver:self forKeyPath:@"clipsToBounds" options:NSKeyValueObservingOptionNew context:&kSkinObs];
+    [view.layer addObserver:self forKeyPath:@"backgroundColor" options:NSKeyValueObservingOptionNew context:&kSkinObs];
+}
+- (void)unlockSkins {
+    if (!_lockedSkins.count) return;
+    NSArray<UIView *> *items = [_lockedSkins copy];
+    [_lockedSkins removeAllObjects];
+    for (UIView *view in items) {
+        @try {
+            [view removeObserver:self forKeyPath:@"backgroundColor" context:&kSkinObs];
+            [view removeObserver:self forKeyPath:@"clipsToBounds" context:&kSkinObs];
+            [view.layer removeObserver:self forKeyPath:@"backgroundColor" context:&kSkinObs];
+        } @catch (__unused NSException *e) {}
+    }
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
+    if (context != &kSkinObs) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    if (_lockingSkin || !NSThread.isMainThread) return;
+    _lockingSkin = YES;
+    @try {
+        if ([object isKindOfClass:CALayer.class]) {
+            CALayer *layer = (CALayer *)object;
+            if ([keyPath isEqualToString:@"backgroundColor"] && layer.backgroundColor &&
+                CGColorGetAlpha(layer.backgroundColor) > 0.001) {
+                [CATransaction begin]; [CATransaction setDisableActions:YES];
+                layer.backgroundColor = UIColor.clearColor.CGColor;
+                [CATransaction commit];
+            }
+        } else if ([object isKindOfClass:UIView.class]) {
+            UIView *v = (UIView *)object;
+            if ([keyPath isEqualToString:@"backgroundColor"]) {
+                UIColor *fill = v.backgroundColor;
+                if (fill && CGColorGetAlpha([fill resolvedColorWithTraitCollection:v.traitCollection].CGColor) > 0.001) {
+                    if (!_fills) _fills = [NSMapTable weakToStrongObjectsMapTable];
+                    if (![_fills objectForKey:v]) [_fills setObject:fill forKey:v];
+                    [CATransaction begin]; [CATransaction setDisableActions:YES];
+                    v.backgroundColor = UIColor.clearColor;
+                    v.layer.backgroundColor = UIColor.clearColor.CGColor;
+                    [CATransaction commit];
+                }
+            } else if ([keyPath isEqualToString:@"clipsToBounds"] && v.clipsToBounds) {
+                v.clipsToBounds = NO;
+            }
+        }
+    } @finally {
+        _lockingSkin = NO;
+    }
+}
+- (void)dealloc {
+    [self unlockSkins];
+}
 @end
 
 // A carrier can also be discovered through a nested, hooked view. Do not
@@ -196,6 +260,7 @@ static BOOL WGPFrameMatches(UIView *v, UIView *root) {
 static void WGPRelease(UIView *owner, WGPBinding *b) {
     if (!b) return;
     UIView *v = b.host;
+    [b unlockSkins];
     [b.glass detach];
     b.platter.owner = nil;
     [b.platter removeFromSuperview];
@@ -573,6 +638,43 @@ static void WGPWatchVisibility(Class cls) {
     }
 }
 
+static void WGPWatchSearchStyle(Class cls) {
+    for (NSString *selName in @[@"setUnactiveStyle", @"setUnactiveStyleWithEnableRestore",
+                                @"setUnactiveStyleWithEnableRestoreNoRightBarButton", @"restore"]) {
+        SEL sel = NSSelectorFromString(selName);
+        if (sel) WGPWatch(cls, sel, WGPSearch);
+    }
+    for (NSString *selName in @[@"setBackgroundColor:", @"setSearchBoxContainerColor:", @"traitCollectionDidChange:"]) {
+        SEL sel = NSSelectorFromString(selName);
+        Method m = sel ? class_getInstanceMethod(cls, sel) : NULL;
+        if (!m || method_getNumberOfArguments(m) != 3) continue;
+        char type[8] = {0};
+        method_getReturnType(m, type, sizeof(type));
+        if (type[0] != 'v') continue;
+        IMP orig = method_getImplementation(m);
+        IMP rep = imp_implementationWithBlock(^(UIView *v, id arg) {
+            BOOL nested = objc_getAssociatedObject(v, &kBusy) != nil;
+            if (nested || !NSThread.isMainThread) {
+                ((void (*)(id,SEL,id))orig)(v, sel, arg); return;
+            }
+            objc_setAssociatedObject(v, &kBusy, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            @try {
+                ((void (*)(id,SEL,id))orig)(v, sel, arg);
+                if (v.window) {
+                    [UIView performWithoutAnimation:^{
+                        [CATransaction begin]; [CATransaction setDisableActions:YES];
+                        @try { WGPRefresh(v, WGPSearch); }
+                        @finally { [CATransaction commit]; }
+                    }];
+                }
+            } @finally {
+                objc_setAssociatedObject(v, &kBusy, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        });
+        if (rep) class_replaceMethod(cls, sel, rep, method_getTypeEncoding(m));
+    }
+}
+
 static void WGPRegister(WGPRole role, NSArray<NSString *> *names) {
     for (NSString *name in names) {
         Class cls = NSClassFromString(name);
@@ -580,6 +682,9 @@ static void WGPRegister(WGPRole role, NSArray<NSString *> *names) {
         WGPWatch(cls,@selector(layoutSubviews),role);
         WGPWatch(cls,@selector(didMoveToWindow),role);
         WGPWatchVisibility(cls);
+        if (role == WGPSearch && [name isEqualToString:@"WCSearchBar"]) {
+            WGPWatchSearchStyle(cls);
+        }
     }
 }
 
