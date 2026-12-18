@@ -47,7 +47,8 @@ typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned 
         [self.owner setNeedsLayout];
 }
 @end
-static char kBinding, kClaim, kBusy, kShift;
+static char kBinding, kClaim, kBusy, kShift, kLockedAlpha;
+static BOOL gWGPUnlockingAlpha = NO;
 
 @interface WGPBinding : NSObject
 @property(nonatomic,weak) UIView *host;
@@ -529,6 +530,59 @@ static void WGPWatchVisibility(Class cls) {
     }
 }
 
+static void WGPWatchSearchBgAlpha(Class cls) {
+    if (!cls || cls == UIView.class || ![cls isSubclassOfClass:UIView.class]) return;
+    Method am = class_getInstanceMethod(cls, @selector(setAlpha:));
+    if (am && method_getNumberOfArguments(am) == 3) {
+        IMP origA = method_getImplementation(am);
+        IMP repA = imp_implementationWithBlock(^(UIView *v, CGFloat alpha) {
+            if (!gWGPUnlockingAlpha && objc_getAssociatedObject(v, &kLockedAlpha) != nil) {
+                ((void (*)(id,SEL,CGFloat))origA)(v, @selector(setAlpha:), 0.0);
+                if (v.layer.opacity > 0.001f) v.layer.opacity = 0.0f;
+                return;
+            }
+            ((void (*)(id,SEL,CGFloat))origA)(v, @selector(setAlpha:), alpha);
+        });
+        if (repA) class_replaceMethod(cls, @selector(setAlpha:), repA, method_getTypeEncoding(am));
+    }
+    Method wm = class_getInstanceMethod(cls, @selector(didMoveToWindow));
+    if (wm && method_getNumberOfArguments(wm) == 2) {
+        IMP origW = method_getImplementation(wm);
+        IMP repW = imp_implementationWithBlock(^(UIView *v) {
+            ((void (*)(id,SEL))origW)(v, @selector(didMoveToWindow));
+            if (!v.window || !NSThread.isMainThread) return;
+            if (objc_getAssociatedObject(v, &kLockedAlpha) != nil) {
+                if (v.alpha > 0.001) v.alpha = 0.0;
+                if (v.layer.opacity > 0.001f) v.layer.opacity = 0.0f;
+                return;
+            }
+            UIView *anc = v.superview;
+            for (int depth = 0; depth < 5 && anc; depth++, anc = anc.superview) {
+                if (WGPIs(anc, @"MMUISearchBar") && objc_getAssociatedObject(anc, &kBinding) != nil) {
+                    objc_setAssociatedObject(v, &kLockedAlpha, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    v.alpha = 0.0;
+                    v.layer.opacity = 0.0f;
+                    break;
+                }
+            }
+        });
+        if (repW) class_replaceMethod(cls, @selector(didMoveToWindow), repW, method_getTypeEncoding(wm));
+    }
+}
+
+static void WGPInstallSearchBgLock(void) {
+    NSArray<NSString *> *bgNames = @[
+        @"_UISearchBarSearchFieldBackgroundView",
+        @"_UITextFieldRoundedRectBackgroundViewNeue",
+        @"_UITextFieldRoundedRectBackgroundView",
+        @"UISearchBarBackground",
+        @"_UISearchBarBackground",
+    ];
+    for (NSString *name in bgNames) {
+        WGPWatchSearchBgAlpha(NSClassFromString(name));
+    }
+}
+
 static void WGPRegister(WGPRole role, NSArray<NSString *> *names) {
     for (NSString *name in names) {
         Class cls = NSClassFromString(name);
@@ -545,6 +599,7 @@ void WGPInstall(void) {
         ![[bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] isEqual:@"8.0.81"]) return;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        WGPInstallSearchBgLock();
         WGPRegister(WGPBar,@[@"MMUINavigationBar",@"WCCustomNavigationBar",@"MMPageSheetNavigationBar"]);
         WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"MMBarItemCustomView",@"WCCustomNavigationBarItemContentView",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",
             @"CBTFoldableTitleBarButton",@"FavBarButton",@"ChatBotBlurButton",
