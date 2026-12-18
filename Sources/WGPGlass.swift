@@ -8,7 +8,7 @@ import UIKit
 @MainActor @objc(WGPGlass) public final class WGPGlass: NSObject {
     @objc(materialForView:) static func material(for view: UIView) -> UIBlurEffect {
         let dark = view.traitCollection.userInterfaceStyle == .dark
-        return UIBlurEffect(style: dark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+        return UIBlurEffect(style: dark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
     }
     private static let darkEdgeGlow: [CGFloat] = [53, 38, 25, 10, 8, 7, 6, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1]
     private static let lightEdgeGlow: [CGFloat] = [43, 30, 17, 6, 4, 3, 2, 2, 1, 1]

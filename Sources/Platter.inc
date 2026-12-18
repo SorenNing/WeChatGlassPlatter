@@ -237,6 +237,7 @@ static void WGPClearSearchBgTree(WGPBinding *b, UIView *node, NSUInteger depth) 
             WGPClearSkin(b, sub);
             if ([sub isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)sub);
             WGPFadeLeaf(b, sub);
+            if (sub.subviews.count) WGPClearSearchBgTree(b, sub, 2);
         } else {
             WGPClearSearchBgTree(b, sub, depth - 1);
         }
@@ -860,10 +861,18 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
 static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     UIView *host = b.host;
     UIView *parent = host.superview;
-    BOOL inlineSearchBar = (role == WGPSearch && ([owner isKindOfClass:UISearchBar.class] || [owner isKindOfClass:UITextField.class]));
-    BOOL sibling = role != WGPBar && !inlineSearchBar && parent && ![parent isKindOfClass:UIWindow.class];
+    BOOL sibling = role != WGPBar && parent && ![parent isKindOfClass:UIWindow.class];
     UIView *container = sibling ? parent : host;
-    if (inlineSearchBar && host.clipsToBounds) host.clipsToBounds = NO;
+    if (role == WGPSearch) {
+        if (host.clipsToBounds) host.clipsToBounds = NO;
+        UIView *clipAnc = parent;
+        for (int up = 0; up < 3 && clipAnc && ![clipAnc isKindOfClass:UIWindow.class] &&
+             ![clipAnc isKindOfClass:UIScrollView.class] && ![clipAnc isKindOfClass:UITableViewCell.class];
+             up++, clipAnc = clipAnc.superview) {
+            if (clipAnc.clipsToBounds) clipAnc.clipsToBounds = NO;
+            if (clipAnc == owner) break;
+        }
+    }
     BOOL isCircle = NO;
     CGRect rect = role == WGPButton ? WGPButtonFrame(host, &isCircle) : host.bounds;
     WGPPlatter *p = b.platter;
@@ -874,9 +883,6 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     CGFloat radius = host.layer.cornerRadius;
     WGPExpandGlass(role, &rect, &radius);
     CGRect frame = sibling ? [host convertRect:rect toView:parent] : rect;
-    if (inlineSearchBar) {
-        radius = MIN(frame.size.width, frame.size.height) / 2;
-    }
     if (role == WGPButton && !WGPInNavBar(host) && parent.window) {
         CGRect wf = [parent convertRect:frame toView:parent.window];
         if (CGRectGetMinX(wf) < -4 || CGRectGetMaxX(wf) > parent.window.bounds.size.width + 4) {

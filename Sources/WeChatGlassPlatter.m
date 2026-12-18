@@ -380,7 +380,15 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
     }
     if (!host) return;
     WGPClaim *claim = objc_getAssociatedObject(host,&kClaim);
-    if (claim.binding && claim.binding != b) return;
+    if (claim.binding && claim.binding != b) {
+        if (role == WGPSearch && [owner isKindOfClass:UITextField.class]) {
+            UIView *claimOwner = claim.binding.platter.owner;
+            if (claimOwner && claimOwner != owner && claimOwner.window) {
+                WGPRefresh(claimOwner, WGPSearch);
+            }
+        }
+        return;
+    }
     if (!b) {
         b = [WGPBinding new]; b.host = host; b.nativeHost = nativeHost; b.slot = slot;
         b.glass = [WGPGlass new];
