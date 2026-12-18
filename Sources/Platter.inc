@@ -127,6 +127,12 @@ static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
 }
 
 static UIView *WGPSearchRoot(UIView *bar) {
+    if ([bar isKindOfClass:UITextField.class]) {
+        // Direct UISearchTextField / UISearchBarTextField hook (e.g. home UISearchBar).
+        // Skip if already enclosed in WCSearchBar so WCSearchBar handles the outer box.
+        if (WGPAncestor(bar, @"WCSearchBar")) return nil;
+        return WGPGeometry(bar) && WGPAvailable(bar) && bar.bounds.size.width >= 72 && bar.bounds.size.height <= 96 ? bar : nil;
+    }
     if ([bar isKindOfClass:UISearchBar.class]) {
         UIView *f = WGPChild(bar, @"getTextField");
         if (![f isKindOfClass:UITextField.class]) f = WGPChild(bar, @"searchTextField");
@@ -816,9 +822,15 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             WGPClearSkin(b, p);
         }
         // Clear full-width UISearchBarBackground / _UISearchBarBackground inside UISearchBar without hiding containers.
-        if ([owner isKindOfClass:UISearchBar.class]) {
-            ((UISearchBar *)owner).barTintColor = UIColor.clearColor;
-            for (UIView *sub in owner.subviews) {
+        UIView *uSearchBar = [owner isKindOfClass:UISearchBar.class] ? owner : WGPAncestor(owner, @"UISearchBar");
+        if (uSearchBar && [uSearchBar isKindOfClass:UISearchBar.class]) {
+            WGPClearSkin(b, uSearchBar);
+            ((UISearchBar *)uSearchBar).barTintColor = UIColor.clearColor;
+            SEL sbTfColor = NSSelectorFromString(@"setTextFieldColor:");
+            if ([uSearchBar respondsToSelector:sbTfColor]) {
+                ((void (*)(id,SEL,id))objc_msgSend)(uSearchBar, sbTfColor, UIColor.clearColor);
+            }
+            for (UIView *sub in uSearchBar.subviews) {
                 if (sub == host || [sub isKindOfClass:WGPPlatter.class]) continue;
                 NSString *sn = NSStringFromClass(sub.class);
                 if ([sn containsString:@"SearchBarBackground"]) {

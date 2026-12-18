@@ -563,7 +563,7 @@ void WGPInstall(void) {
         WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"MMBarItemCustomView",@"WCCustomNavigationBarItemContentView",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",
             @"CBTFoldableTitleBarButton",@"FavBarButton",@"ChatBotBlurButton",
             @"CameraScanBlurButtonWrapView",@"WAAuthInfoPageSheetBackButton",@"WCFinderLandscapeBackButton"]);
-        WGPRegister(WGPSearch,@[@"MMUISearchBar",@"WCSearchBar"]);
+        WGPRegister(WGPSearch,@[@"MMUISearchBar",@"UISearchTextField",@"WCSearchBar"]);
         WGPRegister(WGPChat,@[@"MMInputToolView",@"MMGrowTextView"]);
         WGPRegister(WGPComment,@[@"WCCommentInputView"]);
         WGPRegister(WGPAnchored,@[@"MMAnchoredMenuOverlayView"]);
