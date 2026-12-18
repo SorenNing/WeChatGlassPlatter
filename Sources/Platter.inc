@@ -130,13 +130,15 @@ static UIView *WGPSearchRoot(UIView *bar) {
     if ([bar isKindOfClass:UITextField.class]) {
         if (WGPAncestor(bar, @"WCSearchBar")) return nil;
         CGSize s = bar.bounds.size;
-        return (WGPGeometry(bar) && WGPAvailable(bar) && s.width >= 72 && s.height >= 20 && s.height <= 96) ? bar : nil;
+        return (WGPGeometry(bar) && WGPSearchAvailable(bar) && s.width >= 72 && s.height >= 20 && s.height <= 96) ? bar : nil;
     }
     if ([bar isKindOfClass:UISearchBar.class]) {
         UIView *f = WGPChild(bar, @"getTextField");
         if (![f isKindOfClass:UITextField.class]) f = WGPChild(bar, @"searchTextField");
         if (![f isKindOfClass:UITextField.class]) f = WGPFieldDescendant(bar, UITextField.class, 5);
-        if (!WGPFieldSize(f, bar, YES)) return nil;
+        if (!f || !WGPGeometry(f) || !WGPSearchAvailable(f)) return nil;
+        // Let UISearchTextField / UISearchBarTextField handle itself directly without kClaim contention.
+        if (WGPIs(f, @"UISearchTextField") || WGPIs(f, @"UISearchBarTextField")) return nil;
         return WGPSearchBoxForField(f, bar);
     }
     // For WCSearchBar / WCWebSearchBar: first find the actual outer rounded gray search box
@@ -223,23 +225,28 @@ static void WGPFadeLeaf(WGPBinding *b, UIView *v) {
     v.alpha = 0;
 }
 
-static void WGPClearSearchBgTree(WGPBinding *b, UIView *node, NSUInteger depth) {
+static void WGPClearSearchBgTree(WGPBinding *b, UIView *node, UIView *root, NSUInteger depth) {
     if (!node || !depth || [node isKindOfClass:WGPPlatter.class] || WGPExcluded(node)) return;
     if (node.subviews.count > 40) return;
+    CGSize rs = root.bounds.size;
     for (UIView *sub in node.subviews) {
         if ([sub isKindOfClass:WGPPlatter.class] || [sub isKindOfClass:UILabel.class] ||
-            [sub isKindOfClass:UIControl.class]) continue;
+            [sub isKindOfClass:UIControl.class] || [sub isKindOfClass:UIVisualEffectView.class]) continue;
         NSString *n = NSStringFromClass(sub.class);
-        if ([n containsString:@"SearchFieldBackground"] || [n containsString:@"RoundedRectBackground"] ||
+        CGRect sr = [sub convertRect:sub.bounds toView:root];
+        BOOL fullBox = rs.width > 0 && rs.height > 0 &&
+            sr.size.width >= rs.width * 0.55 && sr.size.height >= rs.height * 0.55;
+        BOOL namedBg = [n containsString:@"SearchFieldBackground"] || [n containsString:@"RoundedRectBackground"] ||
             [n containsString:@"SearchBarBackground"] ||
             ([n containsString:@"Background"] && !sub.subviews.count) ||
-            ([n containsString:@"Backdrop"] && !sub.subviews.count)) {
+            ([n containsString:@"Backdrop"] && !sub.subviews.count);
+        if (namedBg || (fullBox && (WGPHasVisibleFill(sub) || [sub isKindOfClass:UIImageView.class]))) {
             WGPClearSkin(b, sub);
             if ([sub isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)sub);
-            WGPFadeLeaf(b, sub);
-            if (sub.subviews.count) WGPClearSearchBgTree(b, sub, 2);
+            if (namedBg || !sub.subviews.count) WGPFadeLeaf(b, sub);
+            if (sub.subviews.count) WGPClearSearchBgTree(b, sub, root, depth - 1);
         } else {
-            WGPClearSearchBgTree(b, sub, depth - 1);
+            WGPClearSearchBgTree(b, sub, root, depth - 1);
         }
     }
 }
@@ -824,7 +831,7 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         UIView *innerTf = [host isKindOfClass:UITextField.class] ? host : WGPFieldDescendant(host, UITextField.class, 4);
         if (innerTf) {
             WGPClearSkin(b, innerTf);
-            WGPClearSearchBgTree(b, innerTf, 3);
+            WGPClearSearchBgTree(b, innerTf, innerTf, 4);
         }
         WGPClearSubtreeSkins(b, host, host, 3);
         if (![owner isKindOfClass:UISearchBar.class] && ![owner isKindOfClass:UITextField.class]) {

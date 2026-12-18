@@ -106,6 +106,21 @@ static BOOL WGPAvailable(UIView *v) {
     return YES;
 }
 
+static BOOL WGPSearchAvailable(UIView *v) {
+    if (!v || !v.window) return NO;
+    if ([v isKindOfClass:UITextField.class] && ((UITextField *)v).secureTextEntry) return NO;
+    if ([v isKindOfClass:UITextView.class] && ((UITextView *)v).secureTextEntry) return NO;
+    for (UIView *a = v; a; a = a.superview) {
+        if ([a isKindOfClass:UITabBar.class]) return NO;
+        NSString *n = NSStringFromClass(a.class);
+        if ([n containsString:@"Keyboard"] || [n containsString:@"Secure"] ||
+            [n containsString:@"Password"] || [n containsString:@"Pwd"] ||
+            [n containsString:@"Pay"] || [n containsString:@"Kinda"] ||
+            [n hasPrefix:@"WGP"] || [n containsString:@"GlassPlatter"]) return NO;
+    }
+    return YES;
+}
+
 static BOOL WGPGeometry(UIView *v) {
     CGSize s = v.bounds.size;
     return !v.hidden && s.width >= 12 && s.height >= 8 && s.width <= 4096 && s.height <= 4096;
@@ -235,7 +250,8 @@ static UIView *WGPFind(UIView *root, BOOL *ambiguous) {
 }
 
 static BOOL WGPValidSurface(UIView *v, WGPRole role) {
-    if (!v || !WGPGeometry(v) || !WGPAvailable(v) || [v isKindOfClass:UIWindow.class]) return NO;
+    BOOL avail = (role == WGPSearch) ? WGPSearchAvailable(v) : WGPAvailable(v);
+    if (!v || !WGPGeometry(v) || !avail || [v isKindOfClass:UIWindow.class]) return NO;
     CGSize s = v.bounds.size, win = v.window.bounds.size;
     switch (role) {
         case WGPButton: return s.height <= 124 && s.width <= win.width + 1;
@@ -364,7 +380,8 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
         }
         return;
     }
-    if (!WGPAvailable(owner) ||
+    BOOL avail = (role == WGPSearch) ? WGPSearchAvailable(owner) : WGPAvailable(owner);
+    if (!avail ||
         (role == WGPButton && (WGPInsideMenu(owner) || WGPInsideSearchBox(owner))) ||
         (role == WGPChat && WGPInsideSearchBox(owner)) ||
         (role == WGPButton && WGPIs(owner,@"_UIButtonBarButton") && !WGPBarItemEligible(owner))) {
@@ -374,7 +391,7 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
     WGPSlot slot = WGPOwned;
     UIView *nativeHost = nil;
     UIView *host = WGPResolve(owner,role,&slot,&nativeHost);
-    if (!host && b && b.host && [b.host isDescendantOfView:owner] && WGPAvailable(b.host) && !WGPGeometry(b.host)) return;
+    if (!host && b && b.host && [b.host isDescendantOfView:owner] && ((role == WGPSearch) ? WGPSearchAvailable(b.host) : WGPAvailable(b.host)) && !WGPGeometry(b.host)) return;
     if (b && (!host || b.host != host || b.slot != slot || b.nativeHost != nativeHost)) {
         WGPRelease(owner,b); b = nil;
     }
@@ -395,6 +412,25 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
         claim = [WGPClaim new]; claim.binding = b;
         objc_setAssociatedObject(host,&kClaim,claim,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(owner,&kBinding,b,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (role == WGPSearch && nativeHost && slot != WGPOwned && [nativeHost isKindOfClass:UIVisualEffectView.class]) {
+        UIBlurEffect *current = WGPRead(nativeHost, slot);
+        BOOL changed = !current || !WGPEqual(current, b.applied);
+        if (changed) b.original = current;
+        UIUserInterfaceStyle style = nativeHost.traitCollection.userInterfaceStyle;
+        if (changed || style != b.style) {
+            UIBlurEffect *next = [WGPGlass materialForView:nativeHost];
+            if (next) {
+                if (!WGPEqual(next, current)) WGPWrite(nativeHost, slot, next);
+                b.applied = WGPRead(nativeHost, slot);
+                b.style = style;
+            }
+        }
+        WGPPlainBase(b, owner, WGPSearch);
+        if (nativeHost.clipsToBounds) nativeHost.clipsToBounds = NO;
+        CGFloat r = MIN(nativeHost.bounds.size.width, nativeHost.bounds.size.height) / 2.0;
+        [b.glass drawOn:nativeHost rect:nativeHost.bounds radius:r];
+        return;
     }
     if (role != WGPBar || slot == WGPOwned) {
         WGPPin(owner,b,role);
