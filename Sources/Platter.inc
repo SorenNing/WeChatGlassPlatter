@@ -82,37 +82,48 @@ static UIView *WGPEditorForTool(UIView *tool) {
 static BOOL WGPInsideSearchBox(UIView *v) {
     UIView *bar = WGPAncestor(v, @"WCSearchBar") ?: WGPAncestor(v, @"UISearchBar");
     if (!bar) return NO;
-    // Keep external left/right navigation bar items (e.g. "<" back button) glassed.
-    UIView *leftItem = WGPIvarView(bar, "_leftBarButtonItem") ?: WGPChild(bar, @"leftBarButtonItem");
-    if (leftItem && (v == leftItem || [v isDescendantOfView:leftItem])) return NO;
-    UIView *rightItem = WGPIvarView(bar, "_rightBarButtonItem") ?: WGPChild(bar, @"rightBarButtonItem");
-    if (rightItem && (v == rightItem || [v isDescendantOfView:rightItem])) return NO;
-    // If the button sits inside _searchBoxContainer / _searchBox or horizontally overlaps the search field,
-    // it belongs inside the outer search platter (e.g. voice mic inside WCSearchBar).
-    UIView *box = WGPIvarView(bar, "_searchBoxContainer") ?: WGPIvarView(bar, "_searchBox");
-    if (box && [v isDescendantOfView:box]) return YES;
-    return [bar isKindOfClass:UISearchBar.class];
+    if ([bar isKindOfClass:UISearchBar.class]) return YES;
+    // Inside WCSearchBar / WCWebSearchBar: keep only the leftmost "<" back button glassed;
+    // suppress nested glass on inner mic/clear/action buttons so the outer search pill is clean.
+    CGRect inBar = [v convertRect:v.bounds toView:bar];
+    if (CGRectGetMidX(inBar) < 56) return NO;
+    return YES;
+}
+
+static void WGPFindSearchBgBox(UIView *node, UIView *bar, CGFloat winW, NSUInteger depth, UIView **best, CGFloat *bestArea) {
+    if (!node || !depth || node.hidden || [node isKindOfClass:WGPPlatter.class] || WGPExcluded(node)) return;
+    if (node != bar && ![node isKindOfClass:UIControl.class] && ![node isKindOfClass:UILabel.class] &&
+        ![node isKindOfClass:UITextField.class] && ![node isKindOfClass:UITextView.class] && WGPGeometry(node)) {
+        CGSize s = node.bounds.size;
+        CGRect inBar = [node convertRect:node.bounds toView:bar];
+        BOOL styled = WGPHasVisibleFill(node) || node.layer.cornerRadius >= 4 || [node isKindOfClass:UIImageView.class];
+        if (styled && s.width >= MAX(160, bar.bounds.size.width * 0.50) && s.width <= winW - 32 &&
+            s.height >= 34 && s.height <= 60 && CGRectGetMinX(inBar) >= 0) {
+            CGFloat area = s.width * s.height;
+            if (area > *bestArea) {
+                *bestArea = area;
+                *best = node;
+            }
+        }
+    }
+    if (node.subviews.count > 48) return;
+    for (UIView *sub in node.subviews) {
+        WGPFindSearchBgBox(sub, bar, winW, depth - 1, best, bestArea);
+    }
 }
 
 static UIView *WGPSearchBoxForField(UIView *field, UIView *bar) {
     if (!field || !bar) return field;
-    UIView *icon = WGPIvarView(bar, "_leftIconView") ?: WGPChild(bar, @"leftIconView");
-    UIView *leftItem = WGPIvarView(bar, "_leftBarButtonItem") ?: WGPChild(bar, @"leftBarButtonItem");
-    UIView *enclosing = nil;
-    UIView *colored = nil;
     CGFloat winW = bar.window ? bar.window.bounds.size.width : 430;
-    for (UIView *p = field.superview; p; p = p.superview) {
+    UIView *best = field;
+    for (UIView *p = field.superview; p && p != bar; p = p.superview) {
         if (!WGPGeometry(p) || !WGPAvailable(p)) break;
-        if (leftItem && [leftItem isDescendantOfView:p]) break;
         CGSize s = p.bounds.size;
-        if (s.height <= 60 && s.width >= field.bounds.size.width && s.width <= winW - 8) {
-            BOOL wrapsIcon = !icon || icon.hidden || [icon isDescendantOfView:p];
-            if (wrapsIcon && !enclosing) enclosing = p;
-            if (wrapsIcon && (WGPHasVisibleFill(p) || p.layer.cornerRadius >= 4)) colored = p;
+        if (s.height <= 60 && s.width >= field.bounds.size.width && s.width <= winW - 32) {
+            best = p;
         }
-        if (p == bar) break;
     }
-    return colored ?: enclosing ?: field;
+    return best;
 }
 
 static UIView *WGPSearchRoot(UIView *bar) {
@@ -122,31 +133,21 @@ static UIView *WGPSearchRoot(UIView *bar) {
         if (![f isKindOfClass:UITextField.class]) f = WGPFieldDescendant(bar, UITextField.class, 5);
         return WGPFieldSize(f, bar, YES) ? f : nil;
     }
-    // For WCSearchBar / WCWebSearchBar: locate the real text field first, then climb to the
-    // enclosing search-box container that wraps magnifier + textField + mic (excluding back button).
+    // For WCSearchBar / WCWebSearchBar: first find the actual outer rounded gray search box
+    // (whether it is an ancestor or a sibling background view of the text field).
+    CGFloat winW = bar.window ? bar.window.bounds.size.width : 430;
+    UIView *grayBox = nil;
+    CGFloat bestArea = 0;
+    WGPFindSearchBgBox(bar, bar, winW, 4, &grayBox, &bestArea);
+    if (grayBox && WGPAvailable(grayBox)) return grayBox;
+    // Fallback: climb from textField/textView without wrapping the full-width bar.
     UIView *tf = WGPIvarView(bar, "_textField") ?: WGPIvarView(bar, "_textView");
     if (!tf) tf = WGPChild(bar, @"textField") ?: WGPChild(bar, @"textView");
     if (!tf) tf = WGPFieldDescendant(bar, UITextField.class, 6);
     if (tf && WGPGeometry(tf) && WGPAvailable(tf)) {
-        UIView *box = WGPSearchBoxForField(tf, bar);
-        if (box && WGPGeometry(box) && box.bounds.size.height <= 60 && box.bounds.size.width >= 100) {
-            return box;
-        }
+        return WGPSearchBoxForField(tf, bar);
     }
-    const char *ivars[] = {"_searchBoxContainer", "_searchBox", "_textField", "_textView"};
-    for (size_t i = 0; i < sizeof(ivars) / sizeof(ivars[0]); i++) {
-        UIView *box = WGPIvarView(bar, ivars[i]);
-        if (!WGPFieldSize(box, bar, YES)) continue;
-        if (box.bounds.size.height > 60) continue;
-        return [box isKindOfClass:UITextField.class] ? WGPSearchBoxForField(box, bar) : box;
-    }
-    for (NSString *key in @[@"searchBoxContainer", @"searchBox", @"textField", @"textView"]) {
-        UIView *box = WGPChild(bar, key);
-        if (!WGPFieldSize(box, bar, YES)) continue;
-        if (box.bounds.size.height > 60) continue;
-        return [box isKindOfClass:UITextField.class] ? WGPSearchBoxForField(box, bar) : box;
-    }
-    return WGPFieldSize(tf, bar, YES) ? WGPSearchBoxForField(tf, bar) : nil;
+    return nil;
 }
 
 static UIView *WGPBackingView(UIView *grow) {
@@ -520,13 +521,18 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
         *radius = MIN(rect->size.width, rect->size.height) / 2;
         return;
     }
+    if (role == WGPSearch) {
+        CGFloat minH = 42.0;
+        CGFloat extraY = rect->size.height < minH ? (minH - rect->size.height) / 2.0 : 2.0;
+        *rect = CGRectInset(*rect, -2.0, -extraY);
+        *radius = MIN(rect->size.width, rect->size.height) / 2;
+        return;
+    }
     CGFloat dx = (role == WGPChat || role == WGPComment) ? 1 : 2;
     CGFloat dy = (role == WGPChat || role == WGPComment) ? 0 : 2;
     *rect = CGRectInset(*rect, -dx, -dy);
     CGFloat maxR = MIN(rect->size.width, rect->size.height) / 2;
-    if (role == WGPSearch) {
-        *radius = maxR;
-    } else if (role == WGPChat || role == WGPComment) {
+    if (role == WGPChat || role == WGPComment) {
         *radius = MIN(MAX(*radius, 14), maxR);
     } else {
         *radius = MIN(MAX(*radius + 2, 14), maxR);
@@ -866,6 +872,10 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             }
         }
         WGPClearSubtreeSkins(b, host, host, 3);
+        // Deep-clear any wide background fill/image inside WCSearchBar (skipping small icons/controls).
+        if (![owner isKindOfClass:UISearchBar.class]) {
+            WGPClearSubtreeSkins(b, owner, host, 4);
+        }
         for (UIView *p = host; p && p != owner; p = p.superview) {
             UIView *sup = p.superview;
             if (!sup || sup.subviews.count > 80) break;
@@ -913,6 +923,10 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     if (sibling && parent.clipsToBounds && (role == WGPMenu || role == WGPAnchored)) {
         frame = CGRectIntersection(frame, CGRectInset(parent.bounds, 1, 1));
         radius = MIN(radius, MIN(frame.size.width, frame.size.height) / 2);
+    }
+    if (sibling && role == WGPSearch) {
+        if (parent.clipsToBounds) parent.clipsToBounds = NO;
+        if (owner.clipsToBounds) owner.clipsToBounds = NO;
     }
     if (sibling) {
         frame = WGPAvoidOverlap(host, parent, frame, role, isCircle);
