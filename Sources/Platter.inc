@@ -698,18 +698,6 @@ static CGRect WGPAvoidOverlap(UIView *host, UIView *parent, CGRect frame, WGPRol
 
 static void WGPFlipBubbleText(UIView *node, int depth);
 static BOOL WGPBubbleHasContent(UIView *v, int depth) {
-    if (!node || depth <= 0 || node.hidden || [node isKindOfClass:WGPPlatter.class]) return;
-    if ([node isKindOfClass:UILabel.class]) {
-        ((UILabel *)node).textColor = UIColor.labelColor;
-    } else if ([NSStringFromClass(node.class) containsString:@"RichTextView"]) {
-        SEL s1 = NSSelectorFromString(@"setTextColor:");
-        SEL s2 = NSSelectorFromString(@"setOTextColor:");
-        if ([node respondsToSelector:s1]) ((void (*)(id,SEL,id))objc_msgSend)(node, s1, UIColor.labelColor);
-        if ([node respondsToSelector:s2]) ((void (*)(id,SEL,id))objc_msgSend)(node, s2, UIColor.labelColor);
-        [node setNeedsDisplay];
-    }
-    for (UIView *sub in node.subviews) WGPFlipBubbleText(sub, depth - 1);
-}
     if (!v || depth <= 0) return NO;
     for (UIView *sub in v.subviews) {
         if (sub.hidden || sub.alpha < 0.01 || [sub isKindOfClass:WGPPlatter.class]) continue;
