@@ -1080,6 +1080,17 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         b.applied = (UIBlurEffect *)p.body.effect;
     }
     if (!p.body.effect) return;
+    p.body.hidden = (role == WGPBubble);
+    if (role == WGPBubble) {
+        p.backgroundColor = (style == UIUserInterfaceStyleDark)
+            ? [UIColor colorWithWhite:1.0 alpha:0.08]
+            : [UIColor colorWithWhite:1.0 alpha:0.55];
+        p.layer.cornerRadius = radius;
+        p.layer.cornerCurve = kCACornerCurveContinuous;
+    } else {
+        p.backgroundColor = UIColor.clearColor;
+        p.layer.cornerRadius = 0;
+    }
     if (!CGRectEqualToRect(p.frame, frame)) p.frame = frame;
     if (!CGRectEqualToRect(p.body.frame, p.bounds)) p.body.frame = p.bounds;
     if (p.body.layer.cornerRadius != radius) p.body.layer.cornerRadius = radius;
