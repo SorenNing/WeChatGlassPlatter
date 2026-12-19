@@ -1091,7 +1091,13 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     if (p.hidden) p.hidden = NO;
     CGFloat targetAlpha = (role == WGPBubble) ? owner.alpha : host.alpha;
     if (p.alpha != targetAlpha) p.alpha = targetAlpha;
-    WGPDisableNative(b);
-    WGPPlainBase(b, owner, role);
+    if (!b.nativeCleared && b.nativeHost && b.slot != WGPOwned) WGPDisableNative(b);
+    if (role != WGPButton && role != WGPBubble && role != WGPSearch && role != WGPChat && role != WGPComment) {
+        WGPPlainBase(b, owner, role);
+    } else if (!b.fills && !b.images && !b.faded && !b.clearedConfigBackground && !b.savedButtonBgImages) {
+        WGPPlainBase(b, owner, role);
+    } else if (role == WGPBubble && !CGSizeEqualToSize(p.bounds.size, frame.size)) {
+        WGPPlainBase(b, owner, role);
+    }
     [b.glass drawOn:p rect:p.bounds radius:radius];
 }

@@ -17,6 +17,7 @@ import UIKit
         var shadows: [ShadowKey: CGImage] = [:]
     }
     private static var cache = CacheBox()
+    private static var memoryObserver: NSObjectProtocol?
     private static let sRGBSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.sRGB)
     private let shadowLayer = CALayer()
     private let edgeShadeLayer = CALayer()
@@ -75,13 +76,32 @@ import UIKit
 
     // Only edge pixels and the outer shadow; the host draws its own live blur.
     @objc(drawOn:rect:radius:) func draw(on host: UIView, rect: CGRect, radius: CGFloat) {
+        if Self.memoryObserver == nil {
+            Self.memoryObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+            ) { _ in
+                Task { @MainActor in
+                    Self.cache.edges.removeAll(keepingCapacity: false)
+                    Self.cache.shadows.removeAll(keepingCapacity: false)
+                }
+            }
+        }
         guard rect.width >= 8, rect.height >= 8, rect.width <= 4096, rect.height <= 4096,
               rect.minX.isFinite, rect.minY.isFinite, radius.isFinite else { detach(); return }
         let scale = host.traitCollection.displayScale
-        displayScale = (scale >= 1 && scale <= 4) ? scale : 2
-        isDark = host.traitCollection.userInterfaceStyle == .dark
+        let nextScale = (scale >= 1 && scale <= 4) ? scale : 2
+        let nextDark = host.traitCollection.userInterfaceStyle == .dark
+        let nextRadius = min(max(radius, 0), min(128, min(rect.width, rect.height) / 2))
+        if rect == bounds && nextScale == displayScale && nextDark == isDark &&
+           abs(nextRadius - cornerRadius) < 0.01 &&
+           edgeShadeLayer.superlayer === host.layer && edgeGlowLayer.superlayer === host.layer &&
+           shadowLayer.superlayer === host.layer && edgeShadeLayer.contents != nil && shadowLayer.contents != nil {
+            return
+        }
+        displayScale = nextScale
+        isDark = nextDark
         bounds = rect
-        cornerRadius = min(max(radius, 0), min(128, min(rect.width, rect.height) / 2))
+        cornerRadius = nextRadius
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
