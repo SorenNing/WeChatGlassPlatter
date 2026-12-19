@@ -713,12 +713,9 @@ static void WGPHideBubbleLayer(WGPBinding *b, UIView *v) {
     WGPClearSkin(b, v);
     if ([v isKindOfClass:UIImageView.class]) {
         WGPClearImage(b, (UIImageView *)v);
-        [b lockImageView:(UIImageView *)v];
     }
-    [b lockSkinView:v];
     if (!WGPBubbleHasContent(v, 3)) {
         WGPFadeLeaf(b, v);
-        [b lockHiddenAlphaView:v];
     }
 }
 
@@ -739,6 +736,7 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
             WGPRefresh(reply, WGPChat);
         }
         if (owner.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) {
+            SEL setTextColorSel = NSSelectorFromString(@"setTextColor:");
             for (UIView *sub in owner.subviews) {
                 if ([sub isKindOfClass:WGPPlatter.class] || sub.hidden) continue;
                 if ([sub isKindOfClass:UILabel.class]) {
@@ -748,6 +746,8 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
                         if (![b.labelColors objectForKey:lbl]) [b.labelColors setObject:lbl.textColor forKey:lbl];
                         lbl.textColor = UIColor.labelColor;
                     }
+                } else if (WGPIs(sub, @"RichTextView") && [sub respondsToSelector:setTextColorSel]) {
+                    ((void (*)(id,SEL,id))objc_msgSend)(sub, setTextColorSel, UIColor.labelColor);
                 }
             }
             WGPAdaptMenuNode(b, owner, NO, 4);

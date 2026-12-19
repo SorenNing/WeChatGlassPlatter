@@ -845,10 +845,6 @@ static void WGPWatchSearchStyle(Class cls) {
 }
 
 static void WGPWatchBubble(Class cls) {
-    for (NSString *selName in @[@"layoutInternal", @"updateNodeStatus", @"updateStatus"]) {
-        SEL sel = NSSelectorFromString(selName);
-        if (sel) WGPWatch(cls, sel, WGPBubble);
-    }
     Method pm = class_getInstanceMethod(cls, @selector(prepareForReuse));
     if (pm && method_getNumberOfArguments(pm) == 2) {
         IMP origP = method_getImplementation(pm);
