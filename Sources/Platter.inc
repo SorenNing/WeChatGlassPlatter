@@ -573,8 +573,9 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
         *radius = 0;
         return;
     }
-    if (role == WGPButton) {
-        *radius = MIN(rect->size.width, rect->size.height) / 2;
+    if (role == WGPButton || role == WGPBubble) {
+        *radius = (role == WGPButton) ? MIN(rect->size.width, rect->size.height) / 2
+                                      : MIN(18.0, MIN(rect->size.width, rect->size.height) / 2.0);
         return;
     }
     if (role == WGPSearch) {
@@ -695,7 +696,20 @@ static CGRect WGPAvoidOverlap(UIView *host, UIView *parent, CGRect frame, WGPRol
     return CGRectMake(leftLimit, topLimit, w, h);
 }
 
+static void WGPFlipBubbleText(UIView *node, int depth);
 static BOOL WGPBubbleHasContent(UIView *v, int depth) {
+    if (!node || depth <= 0 || node.hidden || [node isKindOfClass:WGPPlatter.class]) return;
+    if ([node isKindOfClass:UILabel.class]) {
+        ((UILabel *)node).textColor = UIColor.labelColor;
+    } else if ([NSStringFromClass(node.class) containsString:@"RichTextView"]) {
+        SEL s1 = NSSelectorFromString(@"setTextColor:");
+        SEL s2 = NSSelectorFromString(@"setOTextColor:");
+        if ([node respondsToSelector:s1]) ((void (*)(id,SEL,id))objc_msgSend)(node, s1, UIColor.labelColor);
+        if ([node respondsToSelector:s2]) ((void (*)(id,SEL,id))objc_msgSend)(node, s2, UIColor.labelColor);
+        [node setNeedsDisplay];
+    }
+    for (UIView *sub in node.subviews) WGPFlipBubbleText(sub, depth - 1);
+}
     if (!v || depth <= 0) return NO;
     for (UIView *sub in v.subviews) {
         if (sub.hidden || sub.alpha < 0.01 || [sub isKindOfClass:WGPPlatter.class]) continue;
@@ -706,6 +720,20 @@ static BOOL WGPBubbleHasContent(UIView *v, int depth) {
         if (WGPBubbleHasContent(sub, depth - 1)) return YES;
     }
     return NO;
+}
+
+static void WGPFlipBubbleText(UIView *node, int depth) {
+    if (!node || depth <= 0 || node.hidden || [node isKindOfClass:WGPPlatter.class]) return;
+    if ([node isKindOfClass:UILabel.class]) {
+        ((UILabel *)node).textColor = UIColor.labelColor;
+    } else if ([NSStringFromClass(node.class) containsString:@"RichTextView"]) {
+        SEL s1 = NSSelectorFromString(@"setTextColor:");
+        SEL s2 = NSSelectorFromString(@"setOTextColor:");
+        if ([node respondsToSelector:s1]) ((void (*)(id,SEL,id))objc_msgSend)(node, s1, UIColor.labelColor);
+        if ([node respondsToSelector:s2]) ((void (*)(id,SEL,id))objc_msgSend)(node, s2, UIColor.labelColor);
+        [node setNeedsDisplay];
+    }
+    for (UIView *sub in node.subviews) WGPFlipBubbleText(sub, depth - 1);
 }
 
 static void WGPHideBubbleLayer(WGPBinding *b, UIView *v) {
@@ -733,24 +761,10 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         if (plainProp && plainProp != host) WGPHideBubbleLayer(b, plainProp);
         UIView *reply = WGPIvarView(owner, "m_msgReplyView") ?: WGPChild(owner, @"getReferView");
         if (reply && !reply.hidden && reply.alpha > 0.05 && WGPGeometry(reply)) {
-            WGPRefresh(reply, WGPChat);
+            WGPRefresh(reply, WGPPanel);
         }
         if (owner.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) {
-            SEL setTextColorSel = NSSelectorFromString(@"setTextColor:");
-            for (UIView *sub in owner.subviews) {
-                if ([sub isKindOfClass:WGPPlatter.class] || sub.hidden) continue;
-                if ([sub isKindOfClass:UILabel.class]) {
-                    UILabel *lbl = (UILabel *)sub;
-                    if (!WGPIsLightColor(lbl.textColor, lbl.traitCollection)) {
-                        if (!b.labelColors) b.labelColors = [NSMapTable weakToStrongObjectsMapTable];
-                        if (![b.labelColors objectForKey:lbl]) [b.labelColors setObject:lbl.textColor forKey:lbl];
-                        lbl.textColor = UIColor.labelColor;
-                    }
-                } else if (WGPIs(sub, @"RichTextView") && [sub respondsToSelector:setTextColorSel]) {
-                    ((void (*)(id,SEL,id))objc_msgSend)(sub, setTextColorSel, UIColor.labelColor);
-                }
-            }
-            WGPAdaptMenuNode(b, owner, NO, 4);
+            WGPFlipBubbleText(owner, 4);
         } else {
             // Ensure outgoing green-bubble white text flips dark when glassed in light mode.
             WGPAdaptMenuNode(b, owner, YES, 4);
