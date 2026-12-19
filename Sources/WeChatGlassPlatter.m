@@ -702,17 +702,14 @@ void WGPInstall(void) {
             }
         }
         WGPRegister(WGPBar,@[@"MMUINavigationBar",@"WCCustomNavigationBar",@"MMPageSheetNavigationBar"]);
-        WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"MMBarItemCustomView",@"WCCustomNavigationBarItemContentView",@"MenuButton",@"CustomMenuButton",@"BannerButton",@"MMUIButton",@"MMBarButton",@"BTLNavigationBarButton",
-            @"CBTFoldableTitleBarButton",@"FavBarButton",@"ChatBotBlurButton",
-            @"CameraScanBlurButtonWrapView",@"WAAuthInfoPageSheetBackButton",@"WCFinderLandscapeBackButton"]);
+        WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"MMBarItemCustomView",@"WCCustomNavigationBarItemContentView",@"MMBarButton"]);
         WGPRegister(WGPSearch,@[@"MMUISearchBar",@"WCSearchBar"]);
         WGPRegister(WGPChat,@[@"MMInputToolView",@"MMGrowTextView"]);
         WGPRegister(WGPComment,@[@"WCCommentInputView"]);
         WGPRegister(WGPAnchored,@[@"MMAnchoredMenuOverlayView"]);
         WGPRegister(WGPMenu,@[@"MMMenuContentView",@"MainFrameActionFloatView",@"CustomSubMenuFloatView",@"WCOperateFloatView"]);
         WGPRegister(WGPScrollSheet,@[@"MMScrollActionSheet"]);
-        WGPRegister(WGPPageSheet,@[@"MMPageSheetProviderView"]);
-        WGPRegister(WGPPanel,@[@"MMHookUIAlertView",@"WCCanvasActionSheet",@"MJActionPanelMainMenuView"]);
+        WGPRegister(WGPPanel,@[@"MMHookUIAlertView"]);
     });
 }
 
