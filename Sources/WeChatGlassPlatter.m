@@ -65,6 +65,7 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
 @property(nonatomic,strong) NSMapTable<UIButton *, UIColor *> *btnTitleColors;
 @property(nonatomic,strong) NSMapTable<UIView *, UIColor *> *tintColors;
 @property(nonatomic,strong) NSMutableArray<UIView *> *lockedSkins;
+@property(nonatomic,strong) NSMutableArray<UIImageView *> *lockedImages;
 @property(nonatomic) BOOL lockingSkin;
 @property(nonatomic,strong) UIBackgroundConfiguration *savedButtonBackground;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *, UIImage *> *savedButtonBgImages;
@@ -72,6 +73,7 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
 @property(nonatomic) BOOL nativeCleared;
 @property(nonatomic) UIUserInterfaceStyle style;
 - (void)lockSkinView:(UIView *)view;
+- (void)lockImageView:(UIImageView *)imageView;
 - (void)unlockSkins;
 @end
 @implementation WGPBinding
@@ -84,16 +86,33 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
     [view addObserver:self forKeyPath:@"clipsToBounds" options:NSKeyValueObservingOptionNew context:&kSkinObs];
     [view.layer addObserver:self forKeyPath:@"backgroundColor" options:NSKeyValueObservingOptionNew context:&kSkinObs];
 }
+- (void)lockImageView:(UIImageView *)imageView {
+    if (!imageView || ![imageView isKindOfClass:UIImageView.class]) return;
+    if (!_lockedImages) _lockedImages = [NSMutableArray new];
+    if ([_lockedImages containsObject:imageView]) return;
+    [_lockedImages addObject:imageView];
+    [imageView addObserver:self forKeyPath:@"image" options:NSKeyValueObservingOptionNew context:&kSkinObs];
+}
 - (void)unlockSkins {
-    if (!_lockedSkins.count) return;
-    NSArray<UIView *> *items = [_lockedSkins copy];
-    [_lockedSkins removeAllObjects];
-    for (UIView *view in items) {
-        @try {
-            [view removeObserver:self forKeyPath:@"backgroundColor" context:&kSkinObs];
-            [view removeObserver:self forKeyPath:@"clipsToBounds" context:&kSkinObs];
-            [view.layer removeObserver:self forKeyPath:@"backgroundColor" context:&kSkinObs];
-        } @catch (__unused NSException *e) {}
+    if (_lockedSkins.count) {
+        NSArray<UIView *> *items = [_lockedSkins copy];
+        [_lockedSkins removeAllObjects];
+        for (UIView *view in items) {
+            @try {
+                [view removeObserver:self forKeyPath:@"backgroundColor" context:&kSkinObs];
+                [view removeObserver:self forKeyPath:@"clipsToBounds" context:&kSkinObs];
+                [view.layer removeObserver:self forKeyPath:@"backgroundColor" context:&kSkinObs];
+            } @catch (__unused NSException *e) {}
+        }
+    }
+    if (_lockedImages.count) {
+        NSArray<UIImageView *> *imgs = [_lockedImages copy];
+        [_lockedImages removeAllObjects];
+        for (UIImageView *iv in imgs) {
+            @try {
+                [iv removeObserver:self forKeyPath:@"image" context:&kSkinObs];
+            } @catch (__unused NSException *e) {}
+        }
     }
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
@@ -126,6 +145,13 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
                 }
             } else if ([keyPath isEqualToString:@"clipsToBounds"] && v.clipsToBounds) {
                 v.clipsToBounds = NO;
+            } else if ([keyPath isEqualToString:@"image"] && [v isKindOfClass:UIImageView.class]) {
+                UIImageView *iv = (UIImageView *)v;
+                if (iv.image) {
+                    if (!_images) _images = [NSMapTable weakToStrongObjectsMapTable];
+                    if (![_images objectForKey:iv]) [_images setObject:iv.image forKey:iv];
+                    iv.image = nil;
+                }
             }
         }
     } @finally {
@@ -329,13 +355,24 @@ static BOOL WGPBubbleExcluded(UIView *cell) {
 static UIView *WGPBubbleRoot(UIView *cell) {
     if (!cell || WGPBubbleExcluded(cell)) return nil;
     UIView *bg = WGPIvarView(cell, "m_bgImageView") ?: WGPChild(cell, @"getBgImageView");
-    if (![bg isKindOfClass:UIImageView.class] || bg.hidden || bg.alpha < 0.05 || !WGPGeometry(bg)) return nil;
+    if (!bg || bg.hidden || bg.alpha < 0.05 || !WGPGeometry(bg)) {
+        bg = WGPIvarView(cell, "_plainBgView") ?: WGPChild(cell, @"plainBgView");
+    }
+    if (!bg || bg.hidden || bg.alpha < 0.05 || !WGPGeometry(bg)) {
+        bg = WGPIvarView(cell, "m_contentBgImageView");
+    }
+    if (!bg || bg.hidden || bg.alpha < 0.05 || !WGPGeometry(bg)) return nil;
     CGSize s = bg.bounds.size;
     if (s.width < 36 || s.height < 28) return nil;
-    UIImageView *iv = (UIImageView *)bg;
     WGPBinding *existing = objc_getAssociatedObject(cell, &kBinding);
-    if (!iv.image && !(existing && [existing.images objectForKey:iv])) return nil;
-    return bg;
+    BOOL hasVisual = (existing && existing.host == bg) ||
+                     ([bg isKindOfClass:UIImageView.class] && ((UIImageView *)bg).image != nil) ||
+                     WGPHasVisibleFill(bg) || bg.layer.mask != nil || bg.layer.cornerRadius >= 4;
+    if (!hasVisual) {
+        UIView *plain = WGPIvarView(cell, "_plainBgView") ?: WGPChild(cell, @"plainBgView");
+        if (plain && !plain.hidden && plain.alpha > 0.05 && WGPHasVisibleFill(plain)) hasVisual = YES;
+    }
+    return hasVisual ? bg : nil;
 }
 
 static BOOL WGPValidSurface(UIView *v, WGPRole role) {
@@ -493,6 +530,9 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
     if ((role == WGPChat && WGPIs(owner,@"MMInputToolView")) ||
         (role == WGPComment && WGPIs(owner,@"WCCommentInputView"))) {
         WGPRefreshInputToolButtons(owner, host);
+    } else if (role == WGPChat && WGPIs(owner,@"MMGrowTextView")) {
+        UIView *tool = WGPAncestor(owner, @"MMInputToolView");
+        if (tool && tool.window) WGPRefreshInputToolButtons(tool, owner);
     }
     if (!host) return;
     WGPClaim *claim = objc_getAssociatedObject(host,&kClaim);
@@ -587,9 +627,21 @@ static void WGPScanInputToolButtons(UIView *node, UIView *tool, UIView *editor, 
 
 static void WGPRefreshInputToolButtons(UIView *tool, UIView *editor) {
     if (!tool || !tool.window) return;
+    const char *btnIvars[] = {"_inputModeChangeButton", "_expressionButton", "_attachmentButton"};
+    for (size_t i = 0; i < sizeof(btnIvars) / sizeof(btnIvars[0]); i++) {
+        UIView *btn = WGPIvarView(tool, btnIvars[i]);
+        if (!btn || ![btn isKindOfClass:UIButton.class] || !btn.window) continue;
+        WGPBinding *eb = objc_getAssociatedObject(btn, &kBinding);
+        if (btn.hidden || btn.alpha < 0.05) {
+            if (eb.platter) eb.platter.hidden = YES;
+        } else if (WGPGeometry(btn)) {
+            WGPRefresh(btn, WGPButton);
+        }
+    }
     BOOL hasEditor = (editor && editor != tool && [editor isDescendantOfView:tool] && WGPGeometry(editor));
     CGRect er = hasEditor ? [editor convertRect:editor.bounds toView:tool] : CGRectZero;
-    WGPScanInputToolButtons(tool, tool, editor, er, hasEditor, 3);
+    UIView *toolRow = WGPIvarView(tool, "_toolView") ?: tool;
+    WGPScanInputToolButtons(toolRow, tool, editor, er, hasEditor, 4);
 }
 
 // Each trampoline closes over its OWN original IMP. Super calls and inherited
@@ -777,7 +829,7 @@ static void WGPRegister(WGPRole role, NSArray<NSString *> *names) {
         WGPWatchVisibility(cls);
         if (role == WGPSearch && [name isEqualToString:@"WCSearchBar"]) {
             WGPWatchSearchStyle(cls);
-        } else if (role == WGPBubble && [name isEqualToString:@"CommonMessageCellView"]) {
+        } else if (role == WGPBubble) {
             WGPWatchBubble(cls);
         }
     }
@@ -800,7 +852,7 @@ void WGPInstall(void) {
         WGPRegister(WGPSearch,@[@"MMUISearchBar",@"WCSearchBar"]);
         WGPRegister(WGPChat,@[@"MMInputToolView",@"MMGrowTextView"]);
         WGPRegister(WGPComment,@[@"WCCommentInputView"]);
-        WGPRegister(WGPBubble,@[@"CommonMessageCellView"]);
+        WGPRegister(WGPBubble,@[@"CommonMessageCellView",@"TextMessageCellView",@"VoiceMessageCellView"]);
         WGPRegister(WGPAnchored,@[@"MMAnchoredMenuOverlayView"]);
         WGPRegister(WGPMenu,@[@"MMMenuContentView",@"MainFrameActionFloatView",@"CustomSubMenuFloatView",@"WCOperateFloatView"]);
         WGPRegister(WGPScrollSheet,@[@"MMScrollActionSheet"]);

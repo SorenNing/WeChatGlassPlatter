@@ -698,11 +698,25 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
     UIView *host = b.host;
     WGPClearSkin(b, host);
     if (role == WGPBubble) {
-        if ([host isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)host);
-        UIView *plainBg = WGPIvarView(owner, "_plainBgView");
-        if (plainBg) {
+        if ([host isKindOfClass:UIImageView.class]) {
+            WGPClearImage(b, (UIImageView *)host);
+            [b lockImageView:(UIImageView *)host];
+        }
+        [b lockSkinView:host];
+        UIView *plainBg = WGPIvarView(owner, "_plainBgView") ?: WGPChild(owner, @"plainBgView");
+        if (plainBg && plainBg != host) {
             WGPClearSkin(b, plainBg);
             WGPFadeLeaf(b, plainBg);
+            [b lockSkinView:plainBg];
+        }
+        UIView *bgImg = WGPIvarView(owner, "m_bgImageView") ?: WGPChild(owner, @"getBgImageView");
+        if (bgImg && bgImg != host) {
+            WGPClearSkin(b, bgImg);
+            if ([bgImg isKindOfClass:UIImageView.class]) {
+                WGPClearImage(b, (UIImageView *)bgImg);
+                [b lockImageView:(UIImageView *)bgImg];
+            }
+            [b lockSkinView:bgImg];
         }
         return;
     }
