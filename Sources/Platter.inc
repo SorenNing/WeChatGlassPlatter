@@ -582,7 +582,7 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
         return;
     }
     if (role == WGPBubble) {
-        *radius = MIN(16.0, MIN(rect->size.width, rect->size.height) / 2.0);
+        *radius = MIN(18.0, MIN(rect->size.width, rect->size.height) / 2.0);
         return;
     }
     CGFloat dx = (role == WGPChat || role == WGPComment) ? 1 : 2;
@@ -694,36 +694,51 @@ static CGRect WGPAvoidOverlap(UIView *host, UIView *parent, CGRect frame, WGPRol
     return CGRectMake(leftLimit, topLimit, w, h);
 }
 
+static BOOL WGPBubbleHasContent(UIView *v, int depth) {
+    if (!v || depth <= 0) return NO;
+    for (UIView *sub in v.subviews) {
+        if (sub.hidden || sub.alpha < 0.01 || [sub isKindOfClass:WGPPlatter.class]) continue;
+        if ([sub isKindOfClass:UILabel.class] || [sub isKindOfClass:UITextView.class] ||
+            [sub isKindOfClass:UIControl.class]) return YES;
+        NSString *n = NSStringFromClass(sub.class);
+        if ([n containsString:@"RichText"] || [n containsString:@"TextView"] || [n containsString:@"Label"]) return YES;
+        if (WGPBubbleHasContent(sub, depth - 1)) return YES;
+    }
+    return NO;
+}
+
+static void WGPHideBubbleLayer(WGPBinding *b, UIView *v) {
+    if (!v || [v isKindOfClass:WGPPlatter.class]) return;
+    WGPClearSkin(b, v);
+    if ([v isKindOfClass:UIImageView.class]) {
+        WGPClearImage(b, (UIImageView *)v);
+        [b lockImageView:(UIImageView *)v];
+    }
+    [b lockSkinView:v];
+    if (!WGPBubbleHasContent(v, 3)) {
+        WGPFadeLeaf(b, v);
+        [b lockHiddenAlphaView:v];
+    }
+}
+
 static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
     UIView *host = b.host;
     WGPClearSkin(b, host);
     if (role == WGPBubble) {
-        if ([host isKindOfClass:UIImageView.class]) {
-            WGPClearImage(b, (UIImageView *)host);
-            [b lockImageView:(UIImageView *)host];
+        WGPHideBubbleLayer(b, host);
+        const char *extraIvars[] = {"m_bgImageView", "_plainBgView", "m_maskImageView", "_bgBlurView"};
+        for (size_t i = 0; i < sizeof(extraIvars) / sizeof(extraIvars[0]); i++) {
+            UIView *extra = WGPIvarView(owner, extraIvars[i]);
+            if (extra && extra != host) WGPHideBubbleLayer(b, extra);
         }
-        [b lockSkinView:host];
-        UIView *plainBg = WGPIvarView(owner, "_plainBgView") ?: WGPChild(owner, @"plainBgView");
-        if (plainBg && plainBg != host) {
-            WGPClearSkin(b, plainBg);
-            WGPFadeLeaf(b, plainBg);
-            [b lockSkinView:plainBg];
-        }
-        UIView *bgImg = WGPIvarView(owner, "m_bgImageView") ?: WGPChild(owner, @"getBgImageView");
-        if (bgImg && bgImg != host) {
-            WGPClearSkin(b, bgImg);
-            if ([bgImg isKindOfClass:UIImageView.class]) {
-                WGPClearImage(b, (UIImageView *)bgImg);
-                [b lockImageView:(UIImageView *)bgImg];
-            }
-            [b lockSkinView:bgImg];
-        }
+        UIView *plainProp = WGPChild(owner, @"plainBgView");
+        if (plainProp && plainProp != host) WGPHideBubbleLayer(b, plainProp);
         return;
     }
     if ([host isKindOfClass:UIButton.class]) {
         UIButton *btn = (UIButton *)host;
         if (WGPButtonHasPlainBase(btn)) WGPClearButtonBase(b, btn);
-        if (role == WGPButton) {
+        if (role == WGPButton || role == WGPChat) {
             UIControlState states[] = {UIControlStateNormal, UIControlStateDisabled, UIControlStateHighlighted, UIControlStateSelected};
             BOOL clearedAnyBg = NO;
             for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
@@ -736,6 +751,7 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
                     clearedAnyBg = YES;
                 }
             }
+            if (role == WGPChat) [b lockSkinView:btn];
             if ((clearedAnyBg || [b.fills objectForKey:btn]) &&
                 btn.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark) {
                 WGPAdaptMenuNode(b, btn, YES, 2);
@@ -975,6 +991,15 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     CGFloat radius = host.layer.cornerRadius;
     WGPExpandGlass(role, &rect, &radius);
     CGRect frame = sibling ? [host convertRect:rect toView:parent] : rect;
+    if (role == WGPBubble && frame.size.width > 46 && owner.bounds.size.width > 120) {
+        CGRect inCell = [parent convertRect:frame toView:owner];
+        if (CGRectGetMidX(inCell) > owner.bounds.size.width * 0.5) {
+            frame.size.width -= 5.0;
+        } else {
+            frame.origin.x += 5.0;
+            frame.size.width -= 5.0;
+        }
+    }
     if (inlineSearchBar) {
         radius = MIN(frame.size.width, frame.size.height) / 2;
     }

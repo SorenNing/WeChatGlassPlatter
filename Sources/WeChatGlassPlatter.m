@@ -66,6 +66,7 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
 @property(nonatomic,strong) NSMapTable<UIView *, UIColor *> *tintColors;
 @property(nonatomic,strong) NSMutableArray<UIView *> *lockedSkins;
 @property(nonatomic,strong) NSMutableArray<UIImageView *> *lockedImages;
+@property(nonatomic,strong) NSMutableArray<UIView *> *lockedAlphas;
 @property(nonatomic) BOOL lockingSkin;
 @property(nonatomic,strong) UIBackgroundConfiguration *savedButtonBackground;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *, UIImage *> *savedButtonBgImages;
@@ -74,6 +75,7 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
 @property(nonatomic) UIUserInterfaceStyle style;
 - (void)lockSkinView:(UIView *)view;
 - (void)lockImageView:(UIImageView *)imageView;
+- (void)lockHiddenAlphaView:(UIView *)view;
 - (void)unlockSkins;
 @end
 @implementation WGPBinding
@@ -92,6 +94,14 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
     if ([_lockedImages containsObject:imageView]) return;
     [_lockedImages addObject:imageView];
     [imageView addObserver:self forKeyPath:@"image" options:NSKeyValueObservingOptionNew context:&kSkinObs];
+}
+- (void)lockHiddenAlphaView:(UIView *)view {
+    if (!view || [view isKindOfClass:WGPPlatter.class]) return;
+    if (!_lockedAlphas) _lockedAlphas = [NSMutableArray new];
+    if ([_lockedAlphas containsObject:view]) return;
+    [_lockedAlphas addObject:view];
+    [view addObserver:self forKeyPath:@"alpha" options:NSKeyValueObservingOptionNew context:&kSkinObs];
+    [view.layer addObserver:self forKeyPath:@"opacity" options:NSKeyValueObservingOptionNew context:&kSkinObs];
 }
 - (void)unlockSkins {
     if (_lockedSkins.count) {
@@ -114,6 +124,16 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
             } @catch (__unused NSException *e) {}
         }
     }
+    if (_lockedAlphas.count) {
+        NSArray<UIView *> *alphas = [_lockedAlphas copy];
+        [_lockedAlphas removeAllObjects];
+        for (UIView *view in alphas) {
+            @try {
+                [view removeObserver:self forKeyPath:@"alpha" context:&kSkinObs];
+                [view.layer removeObserver:self forKeyPath:@"opacity" context:&kSkinObs];
+            } @catch (__unused NSException *e) {}
+        }
+    }
 }
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id> *)change context:(void *)context {
     if (context != &kSkinObs) {
@@ -130,6 +150,10 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
                 [CATransaction begin]; [CATransaction setDisableActions:YES];
                 layer.backgroundColor = UIColor.clearColor.CGColor;
                 [CATransaction commit];
+            } else if ([keyPath isEqualToString:@"opacity"] && layer.opacity > 0.001f) {
+                [CATransaction begin]; [CATransaction setDisableActions:YES];
+                layer.opacity = 0.0f;
+                [CATransaction commit];
             }
         } else if ([object isKindOfClass:UIView.class]) {
             UIView *v = (UIView *)object;
@@ -143,6 +167,13 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
                     v.layer.backgroundColor = UIColor.clearColor.CGColor;
                     [CATransaction commit];
                 }
+            } else if ([keyPath isEqualToString:@"alpha"] && v.alpha > 0.001) {
+                if (!_fades) _fades = [NSMapTable weakToStrongObjectsMapTable];
+                if (![_fades objectForKey:v]) [_fades setObject:@(v.alpha) forKey:v];
+                [CATransaction begin]; [CATransaction setDisableActions:YES];
+                v.alpha = 0.0;
+                v.layer.opacity = 0.0f;
+                [CATransaction commit];
             } else if ([keyPath isEqualToString:@"clipsToBounds"] && v.clipsToBounds) {
                 v.clipsToBounds = NO;
             } else if ([keyPath isEqualToString:@"image"] && [v isKindOfClass:UIImageView.class]) {
@@ -354,18 +385,21 @@ static BOOL WGPBubbleExcluded(UIView *cell) {
 
 static UIView *WGPBubbleRoot(UIView *cell) {
     if (!cell || WGPBubbleExcluded(cell)) return nil;
+    WGPBinding *existing = objc_getAssociatedObject(cell, &kBinding);
     UIView *bg = WGPIvarView(cell, "m_bgImageView") ?: WGPChild(cell, @"getBgImageView");
-    if (!bg || bg.hidden || bg.alpha < 0.05 || !WGPGeometry(bg)) {
+    BOOL ownBg = (existing && existing.host == bg);
+    if (!bg || bg.hidden || (!ownBg && bg.alpha < 0.05) || !WGPGeometry(bg)) {
         bg = WGPIvarView(cell, "_plainBgView") ?: WGPChild(cell, @"plainBgView");
+        ownBg = (existing && existing.host == bg);
     }
-    if (!bg || bg.hidden || bg.alpha < 0.05 || !WGPGeometry(bg)) {
+    if (!bg || bg.hidden || (!ownBg && bg.alpha < 0.05) || !WGPGeometry(bg)) {
         bg = WGPIvarView(cell, "m_contentBgImageView");
+        ownBg = (existing && existing.host == bg);
     }
-    if (!bg || bg.hidden || bg.alpha < 0.05 || !WGPGeometry(bg)) return nil;
+    if (!bg || bg.hidden || (!ownBg && bg.alpha < 0.05) || !WGPGeometry(bg)) return nil;
     CGSize s = bg.bounds.size;
     if (s.width < 36 || s.height < 28) return nil;
-    WGPBinding *existing = objc_getAssociatedObject(cell, &kBinding);
-    BOOL hasVisual = (existing && existing.host == bg) ||
+    BOOL hasVisual = ownBg ||
                      ([bg isKindOfClass:UIImageView.class] && ((UIImageView *)bg).image != nil) ||
                      WGPHasVisibleFill(bg) || bg.layer.mask != nil || bg.layer.cornerRadius >= 4;
     if (!hasVisual) {
@@ -418,7 +452,7 @@ static UIView *WGPResolve(UIView *v, WGPRole role, WGPSlot *slot, UIView **nativ
             root = WGPSearchRoot(v);
             break;
         case WGPChat:
-            root = WGPIs(v,@"MMGrowTextView") ? v : WGPEditorForTool(v);
+            root = (WGPIs(v,@"MMGrowTextView") || [v isKindOfClass:UIButton.class]) ? v : WGPEditorForTool(v);
             break;
         case WGPComment:
             root = WGPEditorForTool(v) ?: v;
@@ -636,6 +670,15 @@ static void WGPRefreshInputToolButtons(UIView *tool, UIView *editor) {
             if (eb.platter) eb.platter.hidden = YES;
         } else if (WGPGeometry(btn)) {
             WGPRefresh(btn, WGPButton);
+        }
+    }
+    UIView *rec = WGPIvarView(tool, "_recordButton") ?: WGPChild(tool, @"recordButton");
+    if (rec && [rec isKindOfClass:UIButton.class] && rec.window) {
+        WGPBinding *rb = objc_getAssociatedObject(rec, &kBinding);
+        if (rec.hidden || rec.alpha < 0.05) {
+            if (rb.platter) rb.platter.hidden = YES;
+        } else if (WGPGeometry(rec)) {
+            WGPRefresh(rec, WGPChat);
         }
     }
     BOOL hasEditor = (editor && editor != tool && [editor isDescendantOfView:tool] && WGPGeometry(editor));
