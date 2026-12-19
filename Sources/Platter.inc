@@ -3,6 +3,7 @@
 // WCSearchBar), safe background clearing, and no duplicate glass inside search.
 
 static BOOL WGPHasVisibleFill(UIView *v);
+static void WGPRefresh(UIView *owner, WGPRole role);
 
 static UIView *WGPAncestor(UIView *v, NSString *name) {
     Class cls = NSClassFromString(name);
