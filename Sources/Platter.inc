@@ -581,6 +581,10 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
         *radius = MIN(rect->size.width, rect->size.height) / 2;
         return;
     }
+    if (role == WGPBubble) {
+        *radius = MIN(16.0, MIN(rect->size.width, rect->size.height) / 2.0);
+        return;
+    }
     CGFloat dx = (role == WGPChat || role == WGPComment) ? 1 : 2;
     CGFloat dy = (role == WGPChat || role == WGPComment) ? 0 : 2;
     *rect = CGRectInset(*rect, -dx, -dy);
@@ -593,7 +597,7 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
 }
 
 static CGRect WGPAvoidOverlap(UIView *host, UIView *parent, CGRect frame, WGPRole role, BOOL isCircle) {
-    if (!parent || role == WGPBar || role == WGPMenu || role == WGPAnchored ||
+    if (!parent || role == WGPBar || role == WGPBubble || role == WGPMenu || role == WGPAnchored ||
         role == WGPScrollSheet || role == WGPPageSheet || role == WGPPanel) return frame;
     CGRect hostFrame = host.frame;
     CGFloat minHGap = (role == WGPButton) ? 6.0 : 5.0;
@@ -693,6 +697,15 @@ static CGRect WGPAvoidOverlap(UIView *host, UIView *parent, CGRect frame, WGPRol
 static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
     UIView *host = b.host;
     WGPClearSkin(b, host);
+    if (role == WGPBubble) {
+        if ([host isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)host);
+        UIView *plainBg = WGPIvarView(owner, "_plainBgView");
+        if (plainBg) {
+            WGPClearSkin(b, plainBg);
+            WGPFadeLeaf(b, plainBg);
+        }
+        return;
+    }
     if ([host isKindOfClass:UIButton.class]) {
         UIButton *btn = (UIButton *)host;
         if (WGPButtonHasPlainBase(btn)) WGPClearButtonBase(b, btn);

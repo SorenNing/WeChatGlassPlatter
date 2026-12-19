@@ -10,7 +10,7 @@
 @end
 
 typedef NS_ENUM(NSUInteger, WGPRole) {
-    WGPBar, WGPButton, WGPSearch, WGPChat, WGPComment, WGPAnchored,
+    WGPBar, WGPButton, WGPSearch, WGPChat, WGPComment, WGPBubble, WGPAnchored,
     WGPMenu, WGPScrollSheet, WGPPageSheet, WGPPanel
 };
 typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned };
@@ -314,6 +314,30 @@ static UIView *WGPFind(UIView *root, BOOL *ambiguous) {
     return *ambiguous ? nil : match;
 }
 
+static BOOL WGPBubbleExcluded(UIView *cell) {
+    NSString *n = NSStringFromClass(cell.class);
+    return [n containsString:@"ImageMessage"] || [n containsString:@"VideoMessage"] ||
+           [n containsString:@"Emoticon"] || [n containsString:@"Sight"] ||
+           [n containsString:@"MsgMediaGroup"] || [n containsString:@"GameMessage"] ||
+           [n containsString:@"FinderShare"] || [n containsString:@"ShareLive"] ||
+           [n containsString:@"LocationMessage"] || [n containsString:@"RedEnvelopes"] ||
+           [n containsString:@"LuckyMoney"] || [n containsString:@"Transfer"] ||
+           [n containsString:@"PocketMoney"] || [n containsString:@"Gift"] ||
+           [n containsString:@"Festival"] || [n containsString:@"C2C"];
+}
+
+static UIView *WGPBubbleRoot(UIView *cell) {
+    if (!cell || WGPBubbleExcluded(cell)) return nil;
+    UIView *bg = WGPIvarView(cell, "m_bgImageView") ?: WGPChild(cell, @"getBgImageView");
+    if (![bg isKindOfClass:UIImageView.class] || bg.hidden || bg.alpha < 0.05 || !WGPGeometry(bg)) return nil;
+    CGSize s = bg.bounds.size;
+    if (s.width < 36 || s.height < 28) return nil;
+    UIImageView *iv = (UIImageView *)bg;
+    WGPBinding *existing = objc_getAssociatedObject(cell, &kBinding);
+    if (!iv.image && !(existing && [existing.images objectForKey:iv])) return nil;
+    return bg;
+}
+
 static BOOL WGPValidSurface(UIView *v, WGPRole role) {
     BOOL avail = (role == WGPSearch) ? WGPSearchAvailable(v) : WGPAvailable(v);
     if (!v || !WGPGeometry(v) || !avail || [v isKindOfClass:UIWindow.class]) return NO;
@@ -323,6 +347,7 @@ static BOOL WGPValidSurface(UIView *v, WGPRole role) {
         case WGPBar: return s.height <= 240;
         case WGPSearch: return s.height <= 96;
         case WGPChat: case WGPComment: return s.height <= MIN(260, win.height * 0.55);
+        case WGPBubble: return s.width >= 36 && s.height >= 28 && s.width <= win.width * 0.92;
         case WGPPanel: case WGPMenu: case WGPAnchored:
             return s.height < win.height * 0.88 || s.width < win.width * 0.92;
         default: return YES;
@@ -360,6 +385,9 @@ static UIView *WGPResolve(UIView *v, WGPRole role, WGPSlot *slot, UIView **nativ
             break;
         case WGPComment:
             root = WGPEditorForTool(v) ?: v;
+            break;
+        case WGPBubble:
+            root = WGPBubbleRoot(v);
             break;
         case WGPAnchored: root = WGPChild(v,@"menuBackdropView") ?: v; break;
         case WGPScrollSheet: root = WGPChild(v,@"containerView"); break;
@@ -415,15 +443,17 @@ static BOOL WGPBarItemEligible(UIView *v) {
     }
     if (!bar) return NO;
     for (UIView *a in v.subviews) {
-        if (WGPIs(a,@"MMUIButton") || WGPIs(a,@"BTLNavigationBarButton") ||
+        if (WGPIs(a,@"BTLNavigationBarButton") ||
             WGPIs(a,@"NewMainFrameRightTopMenuBtn")) return NO;
         for (UIView *child in a.subviews) {
-            if (WGPIs(child,@"MMUIButton") || WGPIs(child,@"BTLNavigationBarButton") ||
+            if (WGPIs(child,@"BTLNavigationBarButton") ||
                 WGPIs(child,@"NewMainFrameRightTopMenuBtn")) return NO;
         }
     }
     return YES;
 }
+
+static void WGPRefreshInputToolButtons(UIView *tool, UIView *editor);
 
 static void WGPRefresh(UIView *owner, WGPRole role) {
     WGPBinding *b = objc_getAssociatedObject(owner,&kBinding);
@@ -459,6 +489,10 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
     if (!host && b && b.host && [b.host isDescendantOfView:owner] && ((role == WGPSearch) ? WGPSearchAvailable(b.host) : WGPAvailable(b.host)) && !WGPGeometry(b.host)) return;
     if (b && (!host || b.host != host || b.slot != slot || b.nativeHost != nativeHost)) {
         WGPRelease(owner,b); b = nil;
+    }
+    if ((role == WGPChat && WGPIs(owner,@"MMInputToolView")) ||
+        (role == WGPComment && WGPIs(owner,@"WCCommentInputView"))) {
+        WGPRefreshInputToolButtons(owner, host);
     }
     if (!host) return;
     WGPClaim *claim = objc_getAssociatedObject(host,&kClaim);
@@ -516,6 +550,46 @@ static void WGPRefresh(UIView *owner, WGPRole role) {
     }
     WGPPlainBase(b,owner,WGPBar);
     WGPDraw(b);
+}
+
+static void WGPScanInputToolButtons(UIView *node, UIView *tool, UIView *editor, CGRect er, BOOL hasEditor, NSUInteger depth) {
+    if (!node || !depth || [node isKindOfClass:WGPPlatter.class] || WGPExcluded(node)) return;
+    if (node == editor || WGPIs(node,@"MMGrowTextView") ||
+        [node isKindOfClass:UITextView.class] || [node isKindOfClass:UITextField.class]) return;
+    if ([node isKindOfClass:UIButton.class]) {
+        WGPBinding *eb = objc_getAssociatedObject(node, &kBinding);
+        if (node.hidden || node.alpha < 0.05) {
+            if (eb.platter) eb.platter.hidden = YES;
+            return;
+        }
+        CGRect br = [node convertRect:node.bounds toView:tool];
+        CGFloat bw = br.size.width, bh = br.size.height;
+        if (bw >= 20 && bw <= 72 && bh >= 20 && bh <= 56) {
+            BOOL aligned = YES;
+            if (hasEditor) {
+                CGPoint bc = CGPointMake(CGRectGetMidX(br), CGRectGetMidY(br));
+                if (CGRectContainsPoint(CGRectInset(er, 2, 2), bc)) aligned = NO;
+                if (CGRectGetMaxY(br) < CGRectGetMinY(er) - 10 || CGRectGetMinY(br) > CGRectGetMaxY(er) + 10) aligned = NO;
+            }
+            if (aligned) {
+                WGPRefresh(node, WGPButton);
+            } else if (eb) {
+                WGPRelease(node, eb);
+            }
+        }
+        return;
+    }
+    if (node.hidden || node.alpha < 0.05 || node.subviews.count > 32) return;
+    for (UIView *sub in node.subviews) {
+        WGPScanInputToolButtons(sub, tool, editor, er, hasEditor, depth - 1);
+    }
+}
+
+static void WGPRefreshInputToolButtons(UIView *tool, UIView *editor) {
+    if (!tool || !tool.window) return;
+    BOOL hasEditor = (editor && editor != tool && [editor isDescendantOfView:tool] && WGPGeometry(editor));
+    CGRect er = hasEditor ? [editor convertRect:editor.bounds toView:tool] : CGRectZero;
+    WGPScanInputToolButtons(tool, tool, editor, er, hasEditor, 3);
 }
 
 // Each trampoline closes over its OWN original IMP. Super calls and inherited
@@ -675,6 +749,25 @@ static void WGPWatchSearchStyle(Class cls) {
     }
 }
 
+static void WGPWatchBubble(Class cls) {
+    for (NSString *selName in @[@"layoutInternal", @"updateNodeStatus", @"updateStatus"]) {
+        SEL sel = NSSelectorFromString(selName);
+        if (sel) WGPWatch(cls, sel, WGPBubble);
+    }
+    Method pm = class_getInstanceMethod(cls, @selector(prepareForReuse));
+    if (pm && method_getNumberOfArguments(pm) == 2) {
+        IMP origP = method_getImplementation(pm);
+        IMP repP = imp_implementationWithBlock(^(UIView *v) {
+            if (NSThread.isMainThread) {
+                WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
+                if (b) WGPRelease(v, b);
+            }
+            ((void (*)(id,SEL))origP)(v, @selector(prepareForReuse));
+        });
+        if (repP) class_replaceMethod(cls, @selector(prepareForReuse), repP, method_getTypeEncoding(pm));
+    }
+}
+
 static void WGPRegister(WGPRole role, NSArray<NSString *> *names) {
     for (NSString *name in names) {
         Class cls = NSClassFromString(name);
@@ -684,6 +777,8 @@ static void WGPRegister(WGPRole role, NSArray<NSString *> *names) {
         WGPWatchVisibility(cls);
         if (role == WGPSearch && [name isEqualToString:@"WCSearchBar"]) {
             WGPWatchSearchStyle(cls);
+        } else if (role == WGPBubble && [name isEqualToString:@"CommonMessageCellView"]) {
+            WGPWatchBubble(cls);
         }
     }
 }
@@ -701,11 +796,11 @@ void WGPInstall(void) {
                 WGPWatch(searchFieldCls,@selector(didMoveToWindow),WGPSearch);
             }
         }
-        WGPRegister(WGPBar,@[@"MMUINavigationBar",@"WCCustomNavigationBar",@"MMPageSheetNavigationBar"]);
         WGPRegister(WGPButton,@[@"_UIButtonBarButton",@"NewMainFrameRightTopMenuBtn",@"MMBarItemCustomView",@"WCCustomNavigationBarItemContentView",@"MMBarButton"]);
         WGPRegister(WGPSearch,@[@"MMUISearchBar",@"WCSearchBar"]);
         WGPRegister(WGPChat,@[@"MMInputToolView",@"MMGrowTextView"]);
         WGPRegister(WGPComment,@[@"WCCommentInputView"]);
+        WGPRegister(WGPBubble,@[@"CommonMessageCellView"]);
         WGPRegister(WGPAnchored,@[@"MMAnchoredMenuOverlayView"]);
         WGPRegister(WGPMenu,@[@"MMMenuContentView",@"MainFrameActionFloatView",@"CustomSubMenuFloatView",@"WCOperateFloatView"]);
         WGPRegister(WGPScrollSheet,@[@"MMScrollActionSheet"]);

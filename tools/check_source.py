@@ -9,10 +9,10 @@ swift = read('Sources/WGPGlass.swift')
 assert plistlib.loads((base/'WeChatGlassPlatter.plist').read_bytes()) == {'Filter':{'Bundles':['com.tencent.xin']}}
 assert 'com.tencent.xin' in main and '@"8.0.81"' in main and 'dispatch_once(&once' in main
 classes = re.findall(r'@"(\w+)"',main.split('dispatch_once(&once')[1])
-assert len(classes) == len(set(classes)) and len(classes) == 22
-assert not any(re.search('TabBar|TabItem|Pay|Keyboard|Secure',c,re.I) or c in ['UIView','UIButton','UIControl','MMUIButton','MMPageSheetProviderView','WCCanvasActionSheet','MJActionPanelMainMenuView'] for c in classes)
+assert len(classes) == len(set(classes)) and len(classes) == 20
+assert not any(re.search('TabBar|TabItem|Pay|Keyboard|Secure',c,re.I) or c in ['UIView','UIButton','UIControl','MMUIButton','MMPageSheetProviderView','MMUINavigationBar','WCCustomNavigationBar','MMPageSheetNavigationBar','WCCanvasActionSheet','MJActionPanelMainMenuView'] for c in classes)
 assert 'UITabBar.class' in main and 'secureTextEntry' in main
-for name in ('MMUINavigationBar','MMBarButton','MMMenuContentView','MMScrollActionSheet','MMUISearchBar','WCSearchBar','MMInputToolView','MMHookUIAlertView'): assert name in classes
+for name in ('MMBarButton','MMMenuContentView','MMScrollActionSheet','MMUISearchBar','WCSearchBar','MMInputToolView','CommonMessageCellView','MMHookUIAlertView'): assert name in classes
 assert all(x not in objc for x in ('dispatch_after','dispatch_async','CADisplayLink','NSTimer','method_exchangeImplementations','[host removeFromSuperview]','[owner removeFromSuperview]','[v removeFromSuperview]','layoutIfNeeded','.background = nil','UITextBorderStyleNone','barTintColor ='))
 for token in ('[node isKindOfClass:WGPPlatter.class]', 'if (role != WGPBar || slot == WGPOwned)', 'p.superview != parent', 'b.platter = p =', 'p.body.effect', 'performWithoutAnimation:', 'WGPDirect', 'WGPArray', 'WGPConfig', 'claim.binding != b', 'WGPValidSurface', 'WGPBarItemEligible', 'WGPPlainBase', 'WGPButtonFrame', 'WGPExpandGlass', 'WGPAvoidOverlap', 'WGPInsideMenu', 'WGPAdaptMenuNode', 'WGPDisableNative', 'WGPRestoreNative', 'WGPRestoreBackgrounds', 'WGPEditorForTool', 'WGPSearchRoot', 'WGPSearchBoxForField', 'WGPWatchVisibility', 'WGPClearSearchBgTree', 'UISearchTextField', 'setDictationIconMaskColor:', 'm_viewBg', 'MainFrameActionFloatView', 'WCOperateFloatView', 'didMoveToSuperview','setNeedsLayout','didMoveToWindow'):
     assert token in objc, token
