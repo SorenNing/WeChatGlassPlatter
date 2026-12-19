@@ -870,10 +870,10 @@ static void WGPRegister(WGPRole role, NSArray<NSString *> *names) {
         WGPWatch(cls,@selector(layoutSubviews),role);
         WGPWatch(cls,@selector(didMoveToWindow),role);
         WGPWatchVisibility(cls);
-        if (role == WGPSearch && [name isEqualToString:@"WCSearchBar"]) {
-            WGPWatchSearchStyle(cls);
-        } else if (role == WGPBubble) {
+        if (role == WGPBubble && [name isEqualToString:@"CommonMessageCellView"]) {
             WGPWatchBubble(cls);
+        } else if (role == WGPSearch && [name isEqualToString:@"WCSearchBar"]) {
+            WGPWatchSearchStyle(cls);
         }
     }
 }

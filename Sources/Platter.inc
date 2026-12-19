@@ -733,6 +733,27 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         }
         UIView *plainProp = WGPChild(owner, @"plainBgView");
         if (plainProp && plainProp != host) WGPHideBubbleLayer(b, plainProp);
+        UIView *reply = WGPIvarView(owner, "m_msgReplyView") ?: WGPChild(owner, @"getReferView");
+        if (reply && !reply.hidden && reply.alpha > 0.05 && WGPGeometry(reply)) {
+            WGPRefresh(reply, WGPChat);
+        }
+        if (owner.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) {
+            for (UIView *sub in owner.subviews) {
+                if ([sub isKindOfClass:WGPPlatter.class] || sub.hidden) continue;
+                if ([sub isKindOfClass:UILabel.class]) {
+                    UILabel *lbl = (UILabel *)sub;
+                    if (!WGPIsLightColor(lbl.textColor, lbl.traitCollection)) {
+                        if (!b.labelColors) b.labelColors = [NSMapTable weakToStrongObjectsMapTable];
+                        if (![b.labelColors objectForKey:lbl]) [b.labelColors setObject:lbl.textColor forKey:lbl];
+                        lbl.textColor = UIColor.labelColor;
+                    }
+                }
+            }
+            WGPAdaptMenuNode(b, owner, NO, 4);
+        } else {
+            // Ensure outgoing green-bubble white text flips dark when glassed in light mode.
+            WGPAdaptMenuNode(b, owner, YES, 4);
+        }
         return;
     }
     if ([host isKindOfClass:UIButton.class]) {
@@ -1002,6 +1023,13 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     }
     if (inlineSearchBar) {
         radius = MIN(frame.size.width, frame.size.height) / 2;
+    }
+    if (role == WGPButton && WGPInNavBar(host) && parent.window) {
+        UIView *navBar = WGPAncestor(host, @"UINavigationBar") ?: WGPAncestor(host, @"WCCustomNavigationBar");
+        if (navBar && (navBar.hidden || navBar.alpha < 0.05)) {
+            if (p) p.hidden = YES;
+            return;
+        }
     }
     if (role == WGPButton && !WGPInNavBar(host) && parent.window) {
         CGRect wf = [parent convertRect:frame toView:parent.window];

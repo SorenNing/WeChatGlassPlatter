@@ -12,17 +12,33 @@ import UIKit
     }
     private static let darkEdgeGlow: [CGFloat] = [53, 38, 25, 10, 8, 7, 6, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1]
     private static let lightEdgeGlow: [CGFloat] = [43, 30, 17, 6, 4, 3, 2, 2, 1, 1]
+    private struct CacheBox {
+        var edges: [EdgeKey: (shade: CGImage, glow: CGImage)] = [:]
+        var shadows: [ShadowKey: CGImage] = [:]
+    }
+    private static var cache = CacheBox()
+    private static let sRGBSpace: CGColorSpace? = CGColorSpace(name: CGColorSpace.sRGB)
     private let shadowLayer = CALayer()
     private let edgeShadeLayer = CALayer()
     private let edgeGlowLayer = CALayer()
-    private struct EdgeKey: Equatable {
-        let bounds, frame: CGRect
-        let scale, radius: CGFloat
+    private struct EdgeKey: Hashable {
+        let width, height, scale, radius: Int
         let dark: Bool
+        init(_ bounds: CGRect, scale s: CGFloat, radius r: CGFloat, dark d: Bool) {
+            width = Int((bounds.width * 2).rounded())
+            height = Int((bounds.height * 2).rounded())
+            scale = Int((s * 10).rounded())
+            radius = Int((r * 2).rounded())
+            dark = d
+        }
     }
-    private struct ShadowKey: Equatable {
-        let bounds: CGRect
-        let radius: CGFloat
+    private struct ShadowKey: Hashable {
+        let width, height, radius: Int
+        init(_ bounds: CGRect, radius r: CGFloat) {
+            width = Int((bounds.width * 2).rounded())
+            height = Int((bounds.height * 2).rounded())
+            radius = Int((r * 2).rounded())
+        }
     }
     private var edgeKey: EdgeKey?
     private var shadowKey: ShadowKey?
@@ -85,27 +101,33 @@ import UIKit
         let scale = displayScale
         let frame = bounds.insetBy(dx: -1, dy: -1)
         let dark = isDark
-        let key = EdgeKey(bounds: bounds, frame: frame, scale: scale, radius: cornerRadius, dark: dark)
+        let key = EdgeKey(bounds, scale: scale, radius: cornerRadius, dark: dark)
         guard key != edgeKey else { return }
-        let body = bounds.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        // Both straight-edge profiles quantize to zero after 56 pixels.
-        // Include the 1pt outer rim, pixel rounding and two guard pixels.
         let cap = Int(ceil(max(cornerRadius * scale, 56) + scale)) + 3
         let tile = Tile(frame.size, scale: scale, cap: cap)
-        let images = Self.edgeImages(tile: tile, body: body, radius: cornerRadius, scale: scale, isDark: dark)
-        guard let shade = images.shade, let glow = images.glow else { return }
+        let pair: (shade: CGImage, glow: CGImage)
+        if let cached = Self.cache.edges[key] {
+            pair = cached
+        } else {
+            let body = bounds.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            let images = Self.edgeImages(tile: tile, body: body, radius: cornerRadius, scale: scale, isDark: dark)
+            guard let shade = images.shade, let glow = images.glow else { return }
+            pair = (shade, glow)
+            if Self.cache.edges.count >= 64 { Self.cache.edges.removeAll(keepingCapacity: true) }
+            Self.cache.edges[key] = pair
+        }
         edgeKey = key
         edgeShadeLayer.frame = frame; edgeGlowLayer.frame = frame
         edgeShadeLayer.contentsCenter = tile.center; edgeGlowLayer.contentsCenter = tile.center
         edgeShadeLayer.contentsScale = scale
         edgeGlowLayer.contentsScale = scale
-        edgeShadeLayer.contents = shade
-        edgeGlowLayer.contents = glow
+        edgeShadeLayer.contents = pair.shade
+        edgeGlowLayer.contents = pair.glow
     }
 
     private func updateShadow() {
         let size = bounds.size
-        let key = ShadowKey(bounds: bounds, radius: cornerRadius)
+        let key = ShadowKey(bounds, radius: cornerRadius)
         guard key != shadowKey else { return }
         let sigma: CGFloat = 2.8
         let offset: CGFloat = 8.03
@@ -127,10 +149,18 @@ import UIKit
         let scale: CGFloat = 2
         let cap = Int(ceil((margin + corner + abs(offset) + 8 * sigma) * scale)) + 2
         let tile = Tile(outer.size, scale: scale, cap: cap)
-        let bar = CGSize(width: size.width - CGFloat(tile.trimX) / scale,
-                         height: size.height - CGFloat(tile.trimY) / scale)
-        guard let image = Self.shadowImage(tile: tile, bar: bar, cornerRadius: corner, margin: margin, sigma: sigma,
-                                           offset: offset, opacity: 0.012, scale: scale) else { return }
+        let image: CGImage
+        if let cached = Self.cache.shadows[key] {
+            image = cached
+        } else {
+            let bar = CGSize(width: size.width - CGFloat(tile.trimX) / scale,
+                             height: size.height - CGFloat(tile.trimY) / scale)
+            guard let built = Self.shadowImage(tile: tile, bar: bar, cornerRadius: corner, margin: margin, sigma: sigma,
+                                               offset: offset, opacity: 0.012, scale: scale) else { return }
+            if Self.cache.shadows.count >= 64 { Self.cache.shadows.removeAll(keepingCapacity: true) }
+            Self.cache.shadows[key] = built
+            image = built
+        }
         shadowKey = key
         shadowLayer.contentsScale = scale
         shadowLayer.contentsCenter = tile.center
