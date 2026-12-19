@@ -168,8 +168,8 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
                     [CATransaction commit];
                 }
             } else if ([keyPath isEqualToString:@"alpha"] && v.alpha > 0.001) {
-                if (!_fades) _fades = [NSMapTable weakToStrongObjectsMapTable];
-                if (![_fades objectForKey:v]) [_fades setObject:@(v.alpha) forKey:v];
+                if (!_faded) _faded = [NSMapTable weakToStrongObjectsMapTable];
+                if (![_faded objectForKey:v]) [_faded setObject:@(v.alpha) forKey:v];
                 [CATransaction begin]; [CATransaction setDisableActions:YES];
                 v.alpha = 0.0;
                 v.layer.opacity = 0.0f;
