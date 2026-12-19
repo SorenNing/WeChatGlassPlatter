@@ -1054,7 +1054,8 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         else if (container.subviews.firstObject != p) [container sendSubviewToBack:p];
     }
     if (p.hidden) p.hidden = NO;
-    if (p.alpha != host.alpha) p.alpha = host.alpha;
+    CGFloat targetAlpha = (role == WGPBubble) ? owner.alpha : host.alpha;
+    if (p.alpha != targetAlpha) p.alpha = targetAlpha;
     WGPDisableNative(b);
     WGPPlainBase(b, owner, role);
     [b.glass drawOn:p rect:p.bounds radius:radius];
