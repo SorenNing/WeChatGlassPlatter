@@ -1069,6 +1069,13 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     if (!CGRectEqualToRect(p.body.frame, p.bounds)) p.body.frame = p.bounds;
     if (p.body.layer.cornerRadius != radius) p.body.layer.cornerRadius = radius;
     if (sibling) {
+        if (role == WGPBubble) {
+            for (UIView *sub in [parent.subviews copy]) {
+                if (sub != p && [sub isKindOfClass:WGPPlatter.class] && ((WGPPlatter *)sub).owner == owner) {
+                    [sub removeFromSuperview];
+                }
+            }
+        }
         NSUInteger hostIdx = [parent.subviews indexOfObjectIdenticalTo:host];
         if (hostIdx == NSNotFound) return;
         if (p.superview != parent) {
