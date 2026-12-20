@@ -838,12 +838,16 @@ static void WGPBubbleSegmentFlags(UIView *owner, BOOL *joinTop, BOOL *joinBottom
     *joinTop = NO;
     *joinBottom = NO;
     if (!owner) return;
-    static SEL vmSel, splitSel, firstSel, bFirstSel, midSel, bMidSel, lastSel, bLastSel;
+    static SEL vmSel, splitSel, subsSel, parentSel, startHSel;
+    static SEL firstSel, bFirstSel, midSel, bMidSel, lastSel, bLastSel;
     static Class subCls;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         vmSel = NSSelectorFromString(@"viewModel");
         splitSel = NSSelectorFromString(@"isLongSplitMessage");
+        subsSel = NSSelectorFromString(@"subViewModels");
+        parentSel = NSSelectorFromString(@"parentModel");
+        startHSel = NSSelectorFromString(@"startHeight");
         firstSel = NSSelectorFromString(@"isFirstMessage");
         bFirstSel = NSSelectorFromString(@"b_isFirstMessage");
         midSel = NSSelectorFromString(@"isMiddleMessage");
@@ -861,6 +865,67 @@ static void WGPBubbleSegmentFlags(UIView *owner, BOOL *joinTop, BOOL *joinBottom
         }
     }
     if (!vm) return;
+
+    // 1. Check parentModel / subViewModels directly (reliable for WeChat 8.0.81 long split messages).
+    id parent = [vm respondsToSelector:parentSel] ? ((id (*)(id,SEL))objc_msgSend)(vm, parentSel) : nil;
+    if (!parent) {
+        Ivar piv = class_getInstanceVariable([vm class], "_parentModel");
+        if (piv) {
+            const char *t = ivar_getTypeEncoding(piv);
+            if (t && t[0] == '@') parent = object_getIvar(vm, piv);
+        }
+    }
+    if (parent) {
+        id subsObj = [parent respondsToSelector:subsSel] ? ((id (*)(id,SEL))objc_msgSend)(parent, subsSel) : nil;
+        if (!subsObj) {
+            Ivar siv = class_getInstanceVariable([parent class], "m_subViewModels");
+            if (siv) {
+                const char *t = ivar_getTypeEncoding(siv);
+                if (t && t[0] == '@') subsObj = object_getIvar(parent, siv);
+            }
+        }
+        if ([subsObj isKindOfClass:NSArray.class]) {
+            NSArray *subs = (NSArray *)subsObj;
+            NSUInteger cnt = subs.count;
+            NSUInteger idx = [subs indexOfObjectIdenticalTo:vm];
+            if (idx != NSNotFound && cnt > 0) {
+                if (cnt == 1) {
+                    *joinTop = YES;
+                    return;
+                }
+                if (idx == 0) {
+                    double sh = 0;
+                    if ([vm respondsToSelector:startHSel]) {
+                        sh = ((double (*)(id,SEL))objc_msgSend)(vm, startHSel);
+                    }
+                    *joinTop = (sh > 0.5);
+                    *joinBottom = YES;
+                    return;
+                }
+                if (idx + 1 < cnt) {
+                    *joinTop = YES;
+                    *joinBottom = YES;
+                    return;
+                }
+                *joinTop = YES;
+                return;
+            }
+        }
+    }
+    id ownSubsObj = [vm respondsToSelector:subsSel] ? ((id (*)(id,SEL))objc_msgSend)(vm, subsSel) : nil;
+    if (!ownSubsObj) {
+        Ivar siv = class_getInstanceVariable([vm class], "m_subViewModels");
+        if (siv) {
+            const char *t = ivar_getTypeEncoding(siv);
+            if (t && t[0] == '@') ownSubsObj = object_getIvar(vm, siv);
+        }
+    }
+    if ([ownSubsObj isKindOfClass:NSArray.class] && ((NSArray *)ownSubsObj).count > 0) {
+        *joinBottom = YES;
+        return;
+    }
+
+    // 2. Fallback to b_isFirst/Middle/Last and isFirst/Middle/Last flags.
     BOOL isSub = (subCls && [vm isKindOfClass:subCls]);
     BOOL isSplit = isSub || WGPBoolMsg(vm, splitSel);
     BOOL isMid = WGPBoolMsg(vm, midSel) || WGPBoolMsg(vm, bMidSel);
@@ -1266,7 +1331,19 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         p.body.hidden = NO;
     }
     BOOL joinTop = NO, joinBottom = NO;
-    if (role == WGPBubble) WGPBubbleSegmentFlags(owner, &joinTop, &joinBottom);
+    if (role == WGPBubble) {
+        WGPBubbleSegmentFlags(owner, &joinTop, &joinBottom);
+        if (joinTop && frame.origin.y > 0 && frame.origin.y <= 16.0) {
+            frame.size.height += frame.origin.y;
+            frame.origin.y = 0;
+        }
+        if (joinBottom && parent) {
+            CGFloat maxH = parent.bounds.size.height - frame.origin.y;
+            if (maxH > frame.size.height && (maxH - frame.size.height) <= 16.0) {
+                frame.size.height = maxH;
+            }
+        }
+    }
     if (lightGlass) {
         p.backgroundColor = (style == UIUserInterfaceStyleDark)
             ? [UIColor colorWithWhite:1.0 alpha:0.09]
