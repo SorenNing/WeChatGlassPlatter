@@ -123,8 +123,12 @@ import UIKit
         }
         if edgeShadeLayer.superlayer !== host.layer { host.layer.addSublayer(edgeShadeLayer) }
         if edgeGlowLayer.superlayer !== host.layer {
-            edgeGlowLayer.compositingFilter = "plusL"
             host.layer.addSublayer(edgeGlowLayer)
+        }
+        // Avoid GPU offscreen plusL readback on high-frequency scrolling chat bubbles/replies.
+        let targetFilter: Any? = withShadow ? "plusL" : nil
+        if (edgeGlowLayer.compositingFilter as? String) != (targetFilter as? String) {
+            edgeGlowLayer.compositingFilter = targetFilter
         }
         if edgeShadeLayer.contents == nil || edgeGlowLayer.contents == nil { edgeKey = nil }
         if withShadow && shadowLayer.contents == nil { shadowKey = nil }

@@ -935,18 +935,28 @@ static void WGPBubbleSegmentFlags(UIView *owner, BOOL *joinTop, BOOL *joinBottom
             if (t && t[0] == '@') ownSubsObj = object_getIvar(vm, siv);
         }
     }
-    if ([ownSubsObj isKindOfClass:NSArray.class] && ((NSArray *)ownSubsObj).count > 0) {
-        *joinBottom = YES;
+    if ([ownSubsObj isKindOfClass:NSArray.class] && ((NSArray *)ownSubsObj).count > 1) {
+        NSArray *subs = (NSArray *)ownSubsObj;
+        NSUInteger cnt = subs.count;
+        NSUInteger idx = [subs indexOfObjectIdenticalTo:vm];
+        if (idx == NSNotFound || idx == 0) {
+            *joinBottom = YES;
+        } else if (idx + 1 < cnt) {
+            *joinTop = YES;
+            *joinBottom = YES;
+        } else {
+            *joinTop = YES;
+        }
         return;
     }
 
-    // 2. Fallback to b_isFirst/Middle/Last and isFirst/Middle/Last flags.
+    // 2. Fallback to b_isFirst/Middle/Last and isFirst/Middle/Last only for split models.
     BOOL isSub = (subCls && [vm isKindOfClass:subCls]);
     BOOL isSplit = isSub || WGPBoolMsg(vm, splitSel);
+    if (!isSplit) return;
     BOOL isMid = WGPBoolMsg(vm, midSel) || WGPBoolMsg(vm, bMidSel);
     BOOL isFirst = WGPBoolMsg(vm, firstSel) || WGPBoolMsg(vm, bFirstSel);
     BOOL isLast = WGPBoolMsg(vm, lastSel) || WGPBoolMsg(vm, bLastSel);
-    if (!isSplit && !isMid && !(isFirst && !isLast) && !(isLast && !isFirst)) return;
     if (isMid) {
         *joinTop = YES;
         *joinBottom = YES;
@@ -1361,12 +1371,11 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     }
     if (lightGlass) {
         p.backgroundColor = (style == UIUserInterfaceStyleDark)
-            ? [UIColor colorWithWhite:1.0 alpha:0.09]
-            : [UIColor colorWithWhite:1.0 alpha:0.62];
+            ? [UIColor colorWithWhite:1.0 alpha:0.08]
+            : [UIColor colorWithWhite:1.0 alpha:0.55];
         p.layer.cornerCurve = kCACornerCurveContinuous;
-        CGColorRef borderCol = (style == UIUserInterfaceStyleDark)
-            ? [UIColor colorWithWhite:1.0 alpha:0.20].CGColor
-            : [UIColor colorWithWhite:0.0 alpha:0.09].CGColor;
+        p.layer.borderWidth = 0;
+        if (p.rimLayer) p.rimLayer.hidden = YES;
         if (joinTop || joinBottom) {
             p.clipsToBounds = YES;
             CACornerMask mask = 0;
@@ -1374,27 +1383,11 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
             if (!joinBottom) mask |= (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
             p.layer.maskedCorners = mask;
             p.layer.cornerRadius = (joinTop && joinBottom) ? 0 : radius;
-            p.layer.borderWidth = 0;
-            if (!p.rimLayer) {
-                p.rimLayer = [CALayer layer];
-                p.rimLayer.cornerCurve = kCACornerCurveContinuous;
-                [p.layer addSublayer:p.rimLayer];
-            }
-            CGFloat topPad = joinTop ? 24.0 : 0.0;
-            CGFloat botPad = joinBottom ? 24.0 : 0.0;
-            p.rimLayer.hidden = NO;
-            p.rimLayer.frame = CGRectMake(0, -topPad, frame.size.width, frame.size.height + topPad + botPad);
-            p.rimLayer.cornerRadius = radius;
-            p.rimLayer.borderWidth = 0.5;
-            p.rimLayer.borderColor = borderCol;
         } else {
             p.clipsToBounds = NO;
             p.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner |
                                     kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
             p.layer.cornerRadius = radius;
-            p.layer.borderWidth = 0.5;
-            p.layer.borderColor = borderCol;
-            if (p.rimLayer) p.rimLayer.hidden = YES;
         }
     } else {
         p.clipsToBounds = NO;
@@ -1455,9 +1448,11 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
             : [UIColor colorWithWhite:0.25 alpha:1.0];
         WGPFlipBubbleText(host, replyColor, 4, nil);
     }
-    if (lightGlass) {
-        [b.glass detach];
-    } else {
-        [b.glass drawOn:p rect:p.bounds radius:radius shadow:YES];
+    CGRect drawRect = p.bounds;
+    if (lightGlass && (joinTop || joinBottom)) {
+        CGFloat topPad = joinTop ? 24.0 : 0.0;
+        CGFloat botPad = joinBottom ? 24.0 : 0.0;
+        drawRect = CGRectMake(0, -topPad, p.bounds.size.width, p.bounds.size.height + topPad + botPad);
     }
+    [b.glass drawOn:p rect:drawRect radius:radius shadow:!lightGlass];
 }
