@@ -573,18 +573,15 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
         *radius = 0;
         return;
     }
-    if (role == WGPButton || role == WGPBubble) {
-        *radius = (role == WGPButton) ? MIN(rect->size.width, rect->size.height) / 2
-                                      : MIN(18.0, MIN(rect->size.width, rect->size.height) / 2.0);
+    if (role == WGPButton || role == WGPBubble || role == WGPReply) {
+        if (role == WGPButton) *radius = MIN(rect->size.width, rect->size.height) / 2;
+        else if (role == WGPBubble) *radius = MIN(18.0, MIN(rect->size.width, rect->size.height) / 2.0);
+        else *radius = MIN(12.0, MIN(rect->size.width, rect->size.height) / 2.0);
         return;
     }
     if (role == WGPSearch) {
         *rect = CGRectInset(*rect, -3.0, -3.0);
         *radius = MIN(rect->size.width, rect->size.height) / 2;
-        return;
-    }
-    if (role == WGPBubble) {
-        *radius = MIN(18.0, MIN(rect->size.width, rect->size.height) / 2.0);
         return;
     }
     CGFloat dx = (role == WGPChat || role == WGPComment) ? 1 : 2;
@@ -599,7 +596,7 @@ static void WGPExpandGlass(WGPRole role, CGRect *rect, CGFloat *radius) {
 }
 
 static CGRect WGPAvoidOverlap(UIView *host, UIView *parent, CGRect frame, WGPRole role, BOOL isCircle) {
-    if (!parent || role == WGPBar || role == WGPBubble || role == WGPMenu || role == WGPAnchored ||
+    if (!parent || role == WGPBar || role == WGPBubble || role == WGPReply || role == WGPMenu || role == WGPAnchored ||
         role == WGPScrollSheet || role == WGPPageSheet || role == WGPPanel) return frame;
     CGRect hostFrame = host.frame;
     CGFloat minHGap = (role == WGPButton) ? 6.0 : 5.0;
@@ -696,7 +693,6 @@ static CGRect WGPAvoidOverlap(UIView *host, UIView *parent, CGRect frame, WGPRol
     return CGRectMake(leftLimit, topLimit, w, h);
 }
 
-static void WGPFlipBubbleText(UIView *node, int depth);
 static BOOL WGPBubbleHasContent(UIView *v, int depth) {
     if (!v || depth <= 0) return NO;
     for (UIView *sub in v.subviews) {
@@ -710,18 +706,183 @@ static BOOL WGPBubbleHasContent(UIView *v, int depth) {
     return NO;
 }
 
-static void WGPFlipBubbleText(UIView *node, int depth) {
-    if (!node || depth <= 0 || node.hidden || [node isKindOfClass:WGPPlatter.class]) return;
-    if ([node isKindOfClass:UILabel.class]) {
-        ((UILabel *)node).textColor = UIColor.labelColor;
-    } else if ([NSStringFromClass(node.class) containsString:@"RichTextView"]) {
-        SEL s1 = NSSelectorFromString(@"setTextColor:");
-        SEL s2 = NSSelectorFromString(@"setOTextColor:");
-        if ([node respondsToSelector:s1]) ((void (*)(id,SEL,id))objc_msgSend)(node, s1, UIColor.labelColor);
-        if ([node respondsToSelector:s2]) ((void (*)(id,SEL,id))objc_msgSend)(node, s2, UIColor.labelColor);
-        [node setNeedsDisplay];
+static BOOL WGPUpdateStyleArrayColor(NSArray *styles, UIColor *color) {
+    if (![styles isKindOfClass:NSArray.class] || !styles.count || !color) return NO;
+    Class textStyleCls = NSClassFromString(@"TextStyle");
+    SEL getTextSel = NSSelectorFromString(@"oTextColor");
+    SEL setTextSel = NSSelectorFromString(@"setOTextColor:");
+    SEL getDrawSel = NSSelectorFromString(@"oDrawColor");
+    SEL setDrawSel = NSSelectorFromString(@"setODrawColor:");
+    BOOL changed = NO;
+    for (id st in styles) {
+        if (textStyleCls && ![st isKindOfClass:textStyleCls]) continue;
+        NSString *sn = NSStringFromClass([st class]);
+        if ([sn containsString:@"Link"] || [sn containsString:@"Url"] || [sn containsString:@"Phone"] ||
+            [sn containsString:@"Emoji"] || [sn containsString:@"Image"]) continue;
+        if ([st respondsToSelector:setTextSel]) {
+            UIColor *cur = [st respondsToSelector:getTextSel] ? ((id (*)(id,SEL))objc_msgSend)(st, getTextSel) : nil;
+            if (!WGPEqual(cur, color)) {
+                ((void (*)(id,SEL,id))objc_msgSend)(st, setTextSel, color);
+                changed = YES;
+            }
+        }
+        if ([st respondsToSelector:setDrawSel]) {
+            UIColor *cur = [st respondsToSelector:getDrawSel] ? ((id (*)(id,SEL))objc_msgSend)(st, getDrawSel) : nil;
+            if (!WGPEqual(cur, color)) {
+                ((void (*)(id,SEL,id))objc_msgSend)(st, setDrawSel, color);
+                changed = YES;
+            }
+        }
     }
-    for (UIView *sub in node.subviews) WGPFlipBubbleText(sub, depth - 1);
+    return changed;
+}
+
+static void WGPFlipRichTextView(UIView *rv, UIColor *color) {
+    if (!rv || !color) return;
+    BOOL changed = NO;
+    SEL getOTextSel = NSSelectorFromString(@"oTextColor");
+    SEL setOTextSel = NSSelectorFromString(@"setOTextColor:");
+    if ([rv respondsToSelector:setOTextSel]) {
+        UIColor *cur = [rv respondsToSelector:getOTextSel] ? ((id (*)(id,SEL))objc_msgSend)(rv, getOTextSel) : nil;
+        if (!WGPEqual(cur, color)) {
+            ((void (*)(id,SEL,id))objc_msgSend)(rv, setOTextSel, color);
+            changed = YES;
+        }
+    }
+    if ([rv isKindOfClass:UILabel.class]) {
+        UILabel *lbl = (UILabel *)rv;
+        if (!WGPEqual(lbl.textColor, color)) {
+            lbl.textColor = color;
+            changed = YES;
+        }
+    } else if ([rv respondsToSelector:@selector(setTextColor:)]) {
+        ((void (*)(id,SEL,id))objc_msgSend)(rv, @selector(setTextColor:), color);
+    }
+    SEL arrSel = NSSelectorFromString(@"arrStyles");
+    if ([rv respondsToSelector:arrSel]) {
+        id styles = ((id (*)(id,SEL))objc_msgSend)(rv, arrSel);
+        if (WGPUpdateStyleArrayColor(styles, color)) changed = YES;
+    }
+    SEL truncSel = NSSelectorFromString(@"truncatedTrailingStyles");
+    if ([rv respondsToSelector:truncSel]) {
+        id tstyles = ((id (*)(id,SEL))objc_msgSend)(rv, truncSel);
+        if (WGPUpdateStyleArrayColor(tstyles, color)) changed = YES;
+    }
+    Ivar attIv = class_getInstanceVariable(rv.class, "_attString");
+    if (attIv) {
+        const char *enc = ivar_getTypeEncoding(attIv);
+        if (enc && enc[0] == '@') {
+            id att = object_getIvar(rv, attIv);
+            if ([att isKindOfClass:NSMutableAttributedString.class] && [att length] > 0) {
+                NSMutableAttributedString *mas = (NSMutableAttributedString *)att;
+                NSRange full = NSMakeRange(0, mas.length);
+                __block BOOL attChanged = NO;
+                [mas enumerateAttributesInRange:full options:0 usingBlock:^(NSDictionary<NSAttributedStringKey,id> *attrs, NSRange range, BOOL *stop) {
+                    if (attrs[NSLinkAttributeName]) return;
+                    if (!WGPEqual(attrs[NSForegroundColorAttributeName], color)) {
+                        [mas addAttribute:NSForegroundColorAttributeName value:color range:range];
+                        attChanged = YES;
+                    }
+                }];
+                if (attChanged) {
+                    changed = YES;
+                    SEL updSel = NSSelectorFromString(@"updateFrames");
+                    if ([rv respondsToSelector:updSel]) ((void (*)(id,SEL))objc_msgSend)(rv, updSel);
+                }
+            }
+        }
+    }
+    if (changed) {
+        Ivar imgIv = class_getInstanceVariable(rv.class, "_oImage");
+        if (imgIv) {
+            const char *enc = ivar_getTypeEncoding(imgIv);
+            if (enc && enc[0] == '@' && object_getIvar(rv, imgIv) != nil) {
+                object_setIvar(rv, imgIv, nil);
+            }
+        }
+        [rv setNeedsDisplay];
+    }
+}
+
+static void WGPFlipBubbleText(UIView *node, UIColor *color, int depth, UIView *skip) {
+    if (!node || !color || depth <= 0 || node == skip || node.hidden || [node isKindOfClass:WGPPlatter.class]) return;
+    NSString *clsName = NSStringFromClass(node.class);
+    if ([clsName containsString:@"RichTextView"]) {
+        WGPFlipRichTextView(node, color);
+        return;
+    }
+    if ([node isKindOfClass:UILabel.class]) {
+        UILabel *lbl = (UILabel *)node;
+        if (!WGPEqual(lbl.textColor, color)) lbl.textColor = color;
+        return;
+    }
+    for (UIView *sub in node.subviews) WGPFlipBubbleText(sub, color, depth - 1, skip);
+}
+
+static void WGPBubbleSegmentFlags(UIView *owner, BOOL *joinTop, BOOL *joinBottom) {
+    *joinTop = NO;
+    *joinBottom = NO;
+    SEL vmSel = NSSelectorFromString(@"viewModel");
+    if (!owner || ![owner respondsToSelector:vmSel]) return;
+    id vm = ((id (*)(id,SEL))objc_msgSend)(owner, vmSel);
+    Class subCls = NSClassFromString(@"TextMessageSubViewModel");
+    if (!vm || !subCls || ![vm isKindOfClass:subCls]) return;
+    SEL firstSel = NSSelectorFromString(@"b_isFirstMessage");
+    SEL midSel = NSSelectorFromString(@"b_isMiddleMessage");
+    SEL lastSel = NSSelectorFromString(@"b_isLastMessage");
+    BOOL isFirst = [vm respondsToSelector:firstSel] ? ((BOOL (*)(id,SEL))objc_msgSend)(vm, firstSel) : NO;
+    BOOL isMid = [vm respondsToSelector:midSel] ? ((BOOL (*)(id,SEL))objc_msgSend)(vm, midSel) : NO;
+    BOOL isLast = [vm respondsToSelector:lastSel] ? ((BOOL (*)(id,SEL))objc_msgSend)(vm, lastSel) : NO;
+    if (isMid) {
+        *joinTop = YES;
+        *joinBottom = YES;
+    } else if (isFirst && !isLast) {
+        *joinBottom = YES;
+    } else if (isLast && !isFirst) {
+        *joinTop = YES;
+    }
+}
+
+static void WGPClearReplyTree(WGPBinding *b, UIView *node, UIView *root, int depth) {
+    if (!node || depth <= 0 || [node isKindOfClass:WGPPlatter.class] || WGPExcluded(node)) return;
+    if (node == root) {
+        WGPClearSkin(b, node);
+        [b lockSkinView:node];
+        if ([node isKindOfClass:UIButton.class]) {
+            UIButton *btn = (UIButton *)node;
+            UIControlState states[] = {UIControlStateNormal, UIControlStateDisabled, UIControlStateHighlighted, UIControlStateSelected};
+            for (size_t i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
+                UIImage *bgImg = [btn backgroundImageForState:states[i]];
+                if (bgImg) {
+                    if (!b.savedButtonBgImages) b.savedButtonBgImages = [NSMutableDictionary dictionary];
+                    NSNumber *key = @(states[i]);
+                    if (!b.savedButtonBgImages[key]) b.savedButtonBgImages[key] = bgImg;
+                    [btn setBackgroundImage:nil forState:states[i]];
+                }
+            }
+        }
+    }
+    CGSize rs = root.bounds.size;
+    for (UIView *sub in node.subviews) {
+        if (sub.hidden || [sub isKindOfClass:WGPPlatter.class] || [sub isKindOfClass:UILabel.class]) continue;
+        NSString *sn = NSStringFromClass(sub.class);
+        if ([sn containsString:@"RichTextView"]) continue;
+        CGRect sr = [sub convertRect:sub.bounds toView:root];
+        BOOL coversBg = rs.width > 0 && rs.height > 0 &&
+            sr.size.width >= rs.width * 0.70 && sr.size.height >= rs.height * 0.70;
+        BOOL namedBg = [sn containsString:@"Background"] || [sn containsString:@"Bg"] || [sn containsString:@"Backdrop"];
+        if (coversBg || namedBg) {
+            WGPClearSkin(b, sub);
+            [b lockSkinView:sub];
+            if ([sub isKindOfClass:UIImageView.class]) {
+                WGPClearImage(b, (UIImageView *)sub);
+                if (!WGPBubbleHasContent(sub, 2)) WGPFadeLeaf(b, sub);
+            } else if (!WGPBubbleHasContent(sub, 2) && !sub.subviews.count) {
+                WGPFadeLeaf(b, sub);
+            }
+        }
+        WGPClearReplyTree(b, sub, root, depth - 1);
+    }
 }
 
 static void WGPHideBubbleLayer(WGPBinding *b, UIView *v) {
@@ -747,16 +908,10 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         }
         UIView *plainProp = WGPChild(owner, @"plainBgView");
         if (plainProp && plainProp != host) WGPHideBubbleLayer(b, plainProp);
-        UIView *reply = WGPIvarView(owner, "m_msgReplyView") ?: WGPChild(owner, @"getReferView");
-        if (reply && !reply.hidden && reply.alpha > 0.05 && WGPGeometry(reply)) {
-            WGPRefresh(reply, WGPPanel);
-        }
-        if (owner.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark) {
-            WGPFlipBubbleText(owner, 4);
-        } else {
-            // Ensure outgoing green-bubble white text flips dark when glassed in light mode.
-            WGPAdaptMenuNode(b, owner, YES, 4);
-        }
+        return;
+    }
+    if (role == WGPReply) {
+        WGPClearReplyTree(b, host, host, 3);
         return;
     }
     if ([host isKindOfClass:UIButton.class]) {
@@ -1062,20 +1217,36 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
             (UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight);
     }
     UIUserInterfaceStyle style = host.traitCollection.userInterfaceStyle;
+    BOOL lightGlass = (role == WGPBubble || role == WGPReply);
     if (!p.body.effect || p.style != style || !WGPEqual(p.body.effect, b.applied)) {
         p.body.effect = [WGPGlass materialForView:host];
         p.style = style;
         b.applied = (UIBlurEffect *)p.body.effect;
     }
     if (!p.body.effect) return;
-    p.body.hidden = (role == WGPBubble);
-    if (role == WGPBubble) {
+    p.body.hidden = lightGlass;
+    BOOL joinTop = NO, joinBottom = NO;
+    if (role == WGPBubble) WGPBubbleSegmentFlags(owner, &joinTop, &joinBottom);
+    if (lightGlass) {
         p.backgroundColor = (style == UIUserInterfaceStyleDark)
             ? [UIColor colorWithWhite:1.0 alpha:0.08]
             : [UIColor colorWithWhite:1.0 alpha:0.55];
-        p.layer.cornerRadius = radius;
         p.layer.cornerCurve = kCACornerCurveContinuous;
+        if (joinTop || joinBottom) {
+            p.clipsToBounds = YES;
+            CACornerMask mask = 0;
+            if (!joinTop) mask |= (kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner);
+            if (!joinBottom) mask |= (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
+            p.layer.maskedCorners = mask;
+            p.layer.cornerRadius = (joinTop && joinBottom) ? 0 : radius;
+        } else {
+            p.clipsToBounds = NO;
+            p.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner |
+                                    kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
+            p.layer.cornerRadius = radius;
+        }
     } else {
+        p.clipsToBounds = NO;
         p.backgroundColor = UIColor.clearColor;
         p.layer.cornerRadius = 0;
     }
@@ -1083,7 +1254,7 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     if (!CGRectEqualToRect(p.body.frame, p.bounds)) p.body.frame = p.bounds;
     if (p.body.layer.cornerRadius != radius) p.body.layer.cornerRadius = radius;
     if (sibling) {
-        if (role == WGPBubble) {
+        if (lightGlass) {
             for (UIView *sub in [parent.subviews copy]) {
                 if (sub != p && [sub isKindOfClass:WGPPlatter.class] && ((WGPPlatter *)sub).owner == owner) {
                     [sub removeFromSuperview];
@@ -1106,12 +1277,31 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     CGFloat targetAlpha = (role == WGPBubble) ? owner.alpha : host.alpha;
     if (p.alpha != targetAlpha) p.alpha = targetAlpha;
     if (!b.nativeCleared && b.nativeHost && b.slot != WGPOwned) WGPDisableNative(b);
-    if (role != WGPButton && role != WGPBubble && role != WGPSearch && role != WGPChat && role != WGPComment) {
+    if (role != WGPButton && role != WGPBubble && role != WGPReply && role != WGPSearch && role != WGPChat && role != WGPComment) {
         WGPPlainBase(b, owner, role);
     } else if (!b.fills && !b.images && !b.faded && !b.clearedConfigBackground && !b.savedButtonBgImages) {
         WGPPlainBase(b, owner, role);
-    } else if (role == WGPBubble && !CGSizeEqualToSize(p.bounds.size, frame.size)) {
-        WGPPlainBase(b, owner, role);
     }
-    [b.glass drawOn:p rect:p.bounds radius:radius];
+    if (role == WGPBubble) {
+        UIView *reply = WGPIvarView(owner, "m_msgReplyView") ?: WGPChild(owner, @"getReferView");
+        UIColor *txtColor = (style == UIUserInterfaceStyleDark)
+            ? [UIColor colorWithWhite:1.0 alpha:0.94]
+            : [UIColor colorWithWhite:0.08 alpha:1.0];
+        WGPFlipBubbleText(owner, txtColor, 4, reply);
+        if (reply && !reply.hidden && reply.alpha > 0.05 && WGPGeometry(reply)) {
+            WGPRefresh(reply, WGPReply);
+        }
+    } else if (role == WGPReply) {
+        UIColor *replyColor = (style == UIUserInterfaceStyleDark)
+            ? [UIColor colorWithWhite:1.0 alpha:0.84]
+            : [UIColor colorWithWhite:0.25 alpha:1.0];
+        WGPFlipBubbleText(host, replyColor, 4, nil);
+    }
+    CGRect drawRect = p.bounds;
+    if (joinTop || joinBottom) {
+        CGFloat topPad = joinTop ? 24.0 : 0.0;
+        CGFloat botPad = joinBottom ? 24.0 : 0.0;
+        drawRect = CGRectMake(0, -topPad, p.bounds.size.width, p.bounds.size.height + topPad + botPad);
+    }
+    [b.glass drawOn:p rect:drawRect radius:radius];
 }

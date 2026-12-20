@@ -10,7 +10,7 @@
 @end
 
 typedef NS_ENUM(NSUInteger, WGPRole) {
-    WGPBar, WGPButton, WGPSearch, WGPChat, WGPComment, WGPBubble, WGPAnchored,
+    WGPBar, WGPButton, WGPSearch, WGPChat, WGPComment, WGPBubble, WGPReply, WGPAnchored,
     WGPMenu, WGPScrollSheet, WGPPageSheet, WGPPanel
 };
 typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned };
@@ -419,6 +419,7 @@ static BOOL WGPValidSurface(UIView *v, WGPRole role) {
         case WGPSearch: return s.height <= 96;
         case WGPChat: case WGPComment: return s.height <= MIN(260, win.height * 0.55);
         case WGPBubble: return s.width >= 36 && s.height >= 28 && s.width <= win.width * 0.92;
+        case WGPReply: return s.width >= 24 && s.height >= 20 && s.width <= win.width * 0.92;
         case WGPPanel: case WGPMenu: case WGPAnchored:
             return s.height < win.height * 0.88 || s.width < win.width * 0.92;
         default: return YES;
@@ -460,6 +461,7 @@ static UIView *WGPResolve(UIView *v, WGPRole role, WGPSlot *slot, UIView **nativ
         case WGPBubble:
             root = WGPBubbleRoot(v);
             break;
+        case WGPReply: root = v; break;
         case WGPAnchored: root = WGPChild(v,@"menuBackdropView") ?: v; break;
         case WGPScrollSheet: root = WGPChild(v,@"containerView"); break;
         case WGPPageSheet: root = WGPChild(v,@"containerBgView"); break;
@@ -852,6 +854,11 @@ static void WGPWatchBubble(Class cls) {
             if (NSThread.isMainThread) {
                 WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
                 if (b) WGPRelease(v, b);
+                UIView *reply = WGPIvarView(v, "m_msgReplyView") ?: WGPChild(v, @"getReferView");
+                if (reply) {
+                    WGPBinding *rb = objc_getAssociatedObject(reply, &kBinding);
+                    if (rb) WGPRelease(reply, rb);
+                }
             }
             ((void (*)(id,SEL))origP)(v, @selector(prepareForReuse));
         });

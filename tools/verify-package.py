@@ -112,7 +112,7 @@ def verify(deb, scheme):
     sums = ''.join(f'{hashlib.md5(v).hexdigest()}  {k}\n' for k, v in sorted(files.items()))
     require(controls['md5sums'] == sums.encode(), 'Payload MD5 mismatch')
     fields = dict(line.split(': ', 1) for line in (ROOT / 'control').read_text().splitlines() if line)
-    require(fields['Package'] == 'com.ning.wechatglassplatter' and fields['Version'] == '0.1.28', 'Wrong identity')
+    require(fields['Package'] == 'com.ning.wechatglassplatter' and fields['Version'] == '0.1.29', 'Wrong identity')
     fields['Architecture'] = 'iphoneos-arm64e' if rh else 'iphoneos-arm64'
     substrate = fields['Depends'].split(',')[0].strip()
     require(substrate in ('mobilesubstrate (>= 0.9.5000)', 'mobilesubstrate'), 'Wrong injection dependency')
