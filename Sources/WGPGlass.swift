@@ -265,9 +265,13 @@ import UIKit
                     let depth = max(-distance, 0)
                     glowLevel = profile(glowProfile, at: depth) * vertical * inside
                     if normalY < 0 {
-                        shadeAlpha += 0.016 * exp(-pow((depth - 33) / 18, 2)) * normalY * normalY * inside
+                        let t = (depth - 33) / 18
+                        shadeAlpha += 0.016 * exp(-t * t) * normalY * normalY * inside
                     }
-                    if normalX != 0 { shadeAlpha += 0.021 * exp(-pow(depth / 35, 2)) * normalX * normalX * inside }
+                    if normalX != 0 {
+                        let t = depth / 35
+                        shadeAlpha += 0.021 * exp(-t * t) * normalX * normalX * inside
+                    }
                 }
                 let offset = (y * width + x) * 4
                 let shadeByte = UInt8(min(max(shadeAlpha, 0), 1) * 255)
@@ -349,9 +353,17 @@ import UIKit
                     previous = y
                     let half = max(radius * radius - y * y, 0).squareRoot()
                     let start = left + radius - half, end = right - radius + half
-                    for column in 0..<width {
+                    let halfW = (width + 1) / 2
+                    for column in 0..<halfW {
                         let x = CGFloat(column) + 0.5
-                        line[column] = Float(0.5 * (erfc((x - end) / spread) - erfc((x - start) / spread)))
+                        let uStart = (x - start) / spread
+                        let uEnd = (x - end) / spread
+                        let e1: CGFloat = uEnd <= -6 ? 2 : (uEnd >= 6 ? 0 : erfc(uEnd))
+                        let e2: CGFloat = uStart <= -6 ? 2 : (uStart >= 6 ? 0 : erfc(uStart))
+                        let val = Float(0.5 * (e1 - e2))
+                        line[column] = val
+                        let mirror = width - 1 - column
+                        if mirror != column { line[mirror] = val }
                     }
                 }
                 let lo = max(0, row + first), hi = min(height, row + last + 1)

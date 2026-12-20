@@ -210,7 +210,7 @@ static char kBinding, kClaim, kBusy, kShift, kSkinObs;
 @end
 
 static BOOL WGPIs(UIView *v, NSString *name) {
-    Class c = NSClassFromString(name);
+    Class c = objc_lookUpClass(name.UTF8String);
     return c && [v isKindOfClass:c];
 }
 
@@ -257,7 +257,7 @@ static BOOL WGPGeometry(UIView *v) {
 // Headers supplied for WeChat 8.0.81 omit real types. Resolve only declared
 // zero-argument object getters and only trust views in this exact subtree.
 static UIView *WGPChild(UIView *owner, NSString *name) {
-    SEL sel = NSSelectorFromString(name);
+    SEL sel = sel_registerName(name.UTF8String);
     Method m = class_getInstanceMethod(owner.class, sel);
     if (!m || method_getNumberOfArguments(m) != 2) return nil;
     char type[8] = {0};

@@ -708,11 +708,16 @@ static BOOL WGPBubbleHasContent(UIView *v, int depth) {
 
 static BOOL WGPUpdateStyleArrayColor(NSArray *styles, UIColor *color) {
     if (![styles isKindOfClass:NSArray.class] || !styles.count || !color) return NO;
-    Class textStyleCls = NSClassFromString(@"TextStyle");
-    SEL getTextSel = NSSelectorFromString(@"oTextColor");
-    SEL setTextSel = NSSelectorFromString(@"setOTextColor:");
-    SEL getDrawSel = NSSelectorFromString(@"oDrawColor");
-    SEL setDrawSel = NSSelectorFromString(@"setODrawColor:");
+    static Class textStyleCls;
+    static SEL getTextSel, setTextSel, getDrawSel, setDrawSel;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        textStyleCls = NSClassFromString(@"TextStyle");
+        getTextSel = NSSelectorFromString(@"oTextColor");
+        setTextSel = NSSelectorFromString(@"setOTextColor:");
+        getDrawSel = NSSelectorFromString(@"oDrawColor");
+        setDrawSel = NSSelectorFromString(@"setODrawColor:");
+    });
     BOOL changed = NO;
     for (id st in styles) {
         if (textStyleCls && ![st isKindOfClass:textStyleCls]) continue;
@@ -737,14 +742,26 @@ static BOOL WGPUpdateStyleArrayColor(NSArray *styles, UIColor *color) {
     return changed;
 }
 
+static char kFlippedColor;
 static void WGPFlipRichTextView(UIView *rv, UIColor *color) {
     if (!rv || !color) return;
+    static SEL getOTextSel, setOTextSel, arrSel, truncSel, updSel;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        getOTextSel = NSSelectorFromString(@"oTextColor");
+        setOTextSel = NSSelectorFromString(@"setOTextColor:");
+        arrSel = NSSelectorFromString(@"arrStyles");
+        truncSel = NSSelectorFromString(@"truncatedTrailingStyles");
+        updSel = NSSelectorFromString(@"updateFrames");
+    });
+    UIColor *lastFlipped = objc_getAssociatedObject(rv, &kFlippedColor);
+    UIColor *curOText = [rv respondsToSelector:getOTextSel] ? ((id (*)(id,SEL))objc_msgSend)(rv, getOTextSel) : nil;
+    if (lastFlipped && WGPEqual(lastFlipped, color) && (!curOText || WGPEqual(curOText, color))) {
+        return;
+    }
     BOOL changed = NO;
-    SEL getOTextSel = NSSelectorFromString(@"oTextColor");
-    SEL setOTextSel = NSSelectorFromString(@"setOTextColor:");
     if ([rv respondsToSelector:setOTextSel]) {
-        UIColor *cur = [rv respondsToSelector:getOTextSel] ? ((id (*)(id,SEL))objc_msgSend)(rv, getOTextSel) : nil;
-        if (!WGPEqual(cur, color)) {
+        if (!WGPEqual(curOText, color)) {
             ((void (*)(id,SEL,id))objc_msgSend)(rv, setOTextSel, color);
             changed = YES;
         }
@@ -758,12 +775,10 @@ static void WGPFlipRichTextView(UIView *rv, UIColor *color) {
     } else if ([rv respondsToSelector:@selector(setTextColor:)]) {
         ((void (*)(id,SEL,id))objc_msgSend)(rv, @selector(setTextColor:), color);
     }
-    SEL arrSel = NSSelectorFromString(@"arrStyles");
     if ([rv respondsToSelector:arrSel]) {
         id styles = ((id (*)(id,SEL))objc_msgSend)(rv, arrSel);
         if (WGPUpdateStyleArrayColor(styles, color)) changed = YES;
     }
-    SEL truncSel = NSSelectorFromString(@"truncatedTrailingStyles");
     if ([rv respondsToSelector:truncSel]) {
         id tstyles = ((id (*)(id,SEL))objc_msgSend)(rv, truncSel);
         if (WGPUpdateStyleArrayColor(tstyles, color)) changed = YES;
@@ -786,12 +801,12 @@ static void WGPFlipRichTextView(UIView *rv, UIColor *color) {
                 }];
                 if (attChanged) {
                     changed = YES;
-                    SEL updSel = NSSelectorFromString(@"updateFrames");
                     if ([rv respondsToSelector:updSel]) ((void (*)(id,SEL))objc_msgSend)(rv, updSel);
                 }
             }
         }
     }
+    objc_setAssociatedObject(rv, &kFlippedColor, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (changed) {
         Ivar imgIv = class_getInstanceVariable(rv.class, "_oImage");
         if (imgIv) {
@@ -1395,11 +1410,14 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     }
     if (sibling) {
         if (lightGlass) {
-            for (UIView *sub in [parent.subviews copy]) {
+            NSMutableArray *stale = nil;
+            for (UIView *sub in parent.subviews) {
                 if (sub != p && [sub isKindOfClass:WGPPlatter.class] && ((WGPPlatter *)sub).owner == owner) {
-                    [sub removeFromSuperview];
+                    if (!stale) stale = [NSMutableArray new];
+                    [stale addObject:sub];
                 }
             }
+            for (UIView *sub in stale) [sub removeFromSuperview];
         }
         NSUInteger hostIdx = [parent.subviews indexOfObjectIdenticalTo:host];
         if (hostIdx == NSNotFound) return;
