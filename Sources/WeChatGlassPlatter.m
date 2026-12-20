@@ -21,6 +21,7 @@ typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned 
 @property(nonatomic,strong) UIVisualEffectView *body;
 @property(nonatomic,weak) UIView *owner;
 @property(nonatomic) UIUserInterfaceStyle style;
+- (UIVisualEffectView *)ensureBody;
 @end
 @implementation WGPPlatter
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -28,14 +29,19 @@ typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned 
         self.userInteractionEnabled = NO;
         self.accessibilityElementsHidden = YES;
         self.opaque = NO;
+    }
+    return self;
+}
+- (UIVisualEffectView *)ensureBody {
+    if (!_body) {
         _body = [[UIVisualEffectView alloc] initWithEffect:nil];
         _body.clipsToBounds = YES;
         _body.userInteractionEnabled = NO;
         _body.frame = self.bounds;
         _body.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [self addSubview:_body];
+        [self insertSubview:_body atIndex:0];
     }
-    return self;
+    return _body;
 }
 - (void)didMoveToSuperview {
     [super didMoveToSuperview];
@@ -474,6 +480,7 @@ static UIView *WGPResolve(UIView *v, WGPRole role, WGPSlot *slot, UIView **nativ
         case WGPPanel: root = v; break;
     }
     if (!WGPValidSurface(root,role)) return nil;
+    if (role == WGPBubble || role == WGPReply) return root;
     if (!*nativeOut) {
         BOOL ambiguous = NO;
         UIView *found = (role == WGPButton && WGPIs(v,@"ChatBotBlurButton")) ? WGPChild(v,@"blurView") : nil;
@@ -664,9 +671,11 @@ static void WGPScanInputToolButtons(UIView *node, UIView *tool, UIView *editor, 
 static void WGPRefreshInputToolButtons(UIView *tool, UIView *editor) {
     if (!tool || !tool.window) return;
     const char *btnIvars[] = {"_inputModeChangeButton", "_expressionButton", "_attachmentButton"};
+    BOOL hitIvar = NO;
     for (size_t i = 0; i < sizeof(btnIvars) / sizeof(btnIvars[0]); i++) {
         UIView *btn = WGPIvarView(tool, btnIvars[i]);
         if (!btn || ![btn isKindOfClass:UIButton.class] || !btn.window) continue;
+        hitIvar = YES;
         WGPBinding *eb = objc_getAssociatedObject(btn, &kBinding);
         if (btn.hidden || btn.alpha < 0.05) {
             if (eb.platter) eb.platter.hidden = YES;
@@ -683,6 +692,7 @@ static void WGPRefreshInputToolButtons(UIView *tool, UIView *editor) {
             WGPRefresh(rec, WGPChat);
         }
     }
+    if (hitIvar) return;
     BOOL hasEditor = (editor && editor != tool && [editor isDescendantOfView:tool] && WGPGeometry(editor));
     CGRect er = hasEditor ? [editor convertRect:editor.bounds toView:tool] : CGRectZero;
     UIView *toolRow = WGPIvarView(tool, "_toolView") ?: tool;
@@ -731,7 +741,6 @@ static void WGPWatchVisibility(Class cls) {
             if (!NSThread.isMainThread) return;
             WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
             if (b.platter) b.platter.hidden = hidden || v.alpha < 0.05;
-            if (!hidden && v.window && (!b || !b.platter)) [v setNeedsLayout];
         });
         if (repH) class_replaceMethod(cls, @selector(setHidden:), repH, method_getTypeEncoding(hm));
     }
@@ -745,8 +754,6 @@ static void WGPWatchVisibility(Class cls) {
             if (b.platter) {
                 b.platter.alpha = alpha;
                 b.platter.hidden = v.hidden || alpha < 0.05;
-            } else if (alpha >= 0.05 && !v.hidden && v.window) {
-                [v setNeedsLayout];
             }
         });
         if (repA) class_replaceMethod(cls, @selector(setAlpha:), repA, method_getTypeEncoding(am));
@@ -768,44 +775,12 @@ static void WGPWatchVisibility(Class cls) {
                     pf.origin.y += dy;
                     b.platter.frame = pf;
                 }
-                if (fabs(frame.size.width - old.size.width) > 0.5 || fabs(frame.size.height - old.size.height) > 0.5) {
+                if (fabs(frame.size.width - old.size.width) > 1.0 || fabs(frame.size.height - old.size.height) > 1.0) {
                     [v setNeedsLayout];
                 }
             }
         });
         if (repF) class_replaceMethod(cls, @selector(setFrame:), repF, method_getTypeEncoding(fm));
-    }
-    Method cm = class_getInstanceMethod(cls, @selector(setCenter:));
-    if (cm && method_getNumberOfArguments(cm) == 3) {
-        IMP origC = method_getImplementation(cm);
-        IMP repC = imp_implementationWithBlock(^(UIView *v, CGPoint center) {
-            CGPoint old = v.center;
-            ((void (*)(id,SEL,CGPoint))origC)(v, @selector(setCenter:), center);
-            if (!NSThread.isMainThread) return;
-            WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
-            if (b.platter && b.platter.superview == v.superview && b.host == v) {
-                CGFloat dx = center.x - old.x;
-                CGFloat dy = center.y - old.y;
-                if (fabs(dx) > 0.01 || fabs(dy) > 0.01) {
-                    CGRect pf = b.platter.frame;
-                    pf.origin.x += dx;
-                    pf.origin.y += dy;
-                    b.platter.frame = pf;
-                }
-            }
-        });
-        if (repC) class_replaceMethod(cls, @selector(setCenter:), repC, method_getTypeEncoding(cm));
-    }
-    if ([cls isSubclassOfClass:UIControl.class]) {
-        Method em = class_getInstanceMethod(cls, @selector(setEnabled:));
-        if (em && method_getNumberOfArguments(em) == 3) {
-            IMP origE = method_getImplementation(em);
-            IMP repE = imp_implementationWithBlock(^(UIControl *v, BOOL enabled) {
-                ((void (*)(id,SEL,BOOL))origE)(v, @selector(setEnabled:), enabled);
-                if (NSThread.isMainThread && v.window) [v setNeedsLayout];
-            });
-            if (repE) class_replaceMethod(cls, @selector(setEnabled:), repE, method_getTypeEncoding(em));
-        }
     }
 }
 
@@ -853,11 +828,11 @@ static void WGPWatchBubble(Class cls) {
         IMP repP = imp_implementationWithBlock(^(UIView *v) {
             if (NSThread.isMainThread) {
                 WGPBinding *b = objc_getAssociatedObject(v, &kBinding);
-                if (b) WGPRelease(v, b);
+                if (b.platter) b.platter.hidden = YES;
                 UIView *reply = WGPIvarView(v, "m_msgReplyView") ?: WGPChild(v, @"getReferView");
                 if (reply) {
                     WGPBinding *rb = objc_getAssociatedObject(reply, &kBinding);
-                    if (rb) WGPRelease(reply, rb);
+                    if (rb.platter) rb.platter.hidden = YES;
                 }
             }
             ((void (*)(id,SEL))origP)(v, @selector(prepareForReuse));
@@ -872,7 +847,7 @@ static void WGPRegister(WGPRole role, NSArray<NSString *> *names) {
         if (!cls || cls == UIView.class || ![cls isSubclassOfClass:UIView.class]) continue;
         WGPWatch(cls,@selector(layoutSubviews),role);
         WGPWatch(cls,@selector(didMoveToWindow),role);
-        WGPWatchVisibility(cls);
+        if (role != WGPBubble) WGPWatchVisibility(cls);
         if (role == WGPBubble && [name isEqualToString:@"CommonMessageCellView"]) {
             WGPWatchBubble(cls);
         } else if (role == WGPSearch && [name isEqualToString:@"WCSearchBar"]) {

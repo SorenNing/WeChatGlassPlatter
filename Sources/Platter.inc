@@ -819,6 +819,17 @@ static void WGPFlipBubbleText(UIView *node, UIColor *color, int depth, UIView *s
     for (UIView *sub in node.subviews) WGPFlipBubbleText(sub, color, depth - 1, skip);
 }
 
+static void WGPFlipBubbleOwnerFast(UIView *owner, UIColor *color, UIView *reply) {
+    UIView *rt = WGPIvarView(owner, "m_richTextView");
+    UIView *tr = WGPIvarView(owner, "m_translateRichTextView");
+    if (rt || tr) {
+        if (rt && !rt.hidden) WGPFlipRichTextView(rt, color);
+        if (tr && !tr.hidden) WGPFlipRichTextView(tr, color);
+        return;
+    }
+    WGPFlipBubbleText(owner, color, 3, reply);
+}
+
 static void WGPBubbleSegmentFlags(UIView *owner, BOOL *joinTop, BOOL *joinBottom) {
     *joinTop = NO;
     *joinBottom = NO;
@@ -1218,13 +1229,19 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     }
     UIUserInterfaceStyle style = host.traitCollection.userInterfaceStyle;
     BOOL lightGlass = (role == WGPBubble || role == WGPReply);
-    if (!p.body.effect || p.style != style || !WGPEqual(p.body.effect, b.applied)) {
-        p.body.effect = [WGPGlass materialForView:host];
+    if (lightGlass) {
+        if (p.body) p.body.hidden = YES;
         p.style = style;
-        b.applied = (UIBlurEffect *)p.body.effect;
+    } else {
+        [p ensureBody];
+        if (!p.body.effect || p.style != style || !WGPEqual(p.body.effect, b.applied)) {
+            p.body.effect = [WGPGlass materialForView:host];
+            p.style = style;
+            b.applied = (UIBlurEffect *)p.body.effect;
+        }
+        if (!p.body.effect) return;
+        p.body.hidden = NO;
     }
-    if (!p.body.effect) return;
-    p.body.hidden = lightGlass;
     BOOL joinTop = NO, joinBottom = NO;
     if (role == WGPBubble) WGPBubbleSegmentFlags(owner, &joinTop, &joinBottom);
     if (lightGlass) {
@@ -1251,8 +1268,10 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         p.layer.cornerRadius = 0;
     }
     if (!CGRectEqualToRect(p.frame, frame)) p.frame = frame;
-    if (!CGRectEqualToRect(p.body.frame, p.bounds)) p.body.frame = p.bounds;
-    if (p.body.layer.cornerRadius != radius) p.body.layer.cornerRadius = radius;
+    if (!lightGlass && p.body) {
+        if (!CGRectEqualToRect(p.body.frame, p.bounds)) p.body.frame = p.bounds;
+        if (p.body.layer.cornerRadius != radius) p.body.layer.cornerRadius = radius;
+    }
     if (sibling) {
         if (lightGlass) {
             for (UIView *sub in [parent.subviews copy]) {
@@ -1287,7 +1306,7 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         UIColor *txtColor = (style == UIUserInterfaceStyleDark)
             ? [UIColor colorWithWhite:1.0 alpha:0.94]
             : [UIColor colorWithWhite:0.08 alpha:1.0];
-        WGPFlipBubbleText(owner, txtColor, 4, reply);
+        WGPFlipBubbleOwnerFast(owner, txtColor, reply);
         if (reply && !reply.hidden && reply.alpha > 0.05 && WGPGeometry(reply)) {
             WGPRefresh(reply, WGPReply);
         }
@@ -1303,5 +1322,5 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         CGFloat botPad = joinBottom ? 24.0 : 0.0;
         drawRect = CGRectMake(0, -topPad, p.bounds.size.width, p.bounds.size.height + topPad + botPad);
     }
-    [b.glass drawOn:p rect:drawRect radius:radius];
+    [b.glass drawOn:p rect:drawRect radius:radius shadow:!lightGlass];
 }

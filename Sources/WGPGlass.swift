@@ -23,26 +23,27 @@ import UIKit
     private let edgeShadeLayer = CALayer()
     private let edgeGlowLayer = CALayer()
     private struct EdgeKey: Hashable {
-        let width, height, scale, radius: Int
+        let tileW, tileH, scale, radius: Int
         let dark: Bool
-        init(_ bounds: CGRect, scale s: CGFloat, radius r: CGFloat, dark d: Bool) {
-            width = Int((bounds.width * 2).rounded())
-            height = Int((bounds.height * 2).rounded())
+        init(_ tile: Tile, scale s: CGFloat, radius r: CGFloat, dark d: Bool) {
+            tileW = tile.width
+            tileH = tile.height
             scale = Int((s * 10).rounded())
             radius = Int((r * 2).rounded())
             dark = d
         }
     }
     private struct ShadowKey: Hashable {
-        let width, height, radius: Int
-        init(_ bounds: CGRect, radius r: CGFloat) {
-            width = Int((bounds.width * 2).rounded())
-            height = Int((bounds.height * 2).rounded())
+        let tileW, tileH, radius: Int
+        init(_ tile: Tile, radius r: CGFloat) {
+            tileW = tile.width
+            tileH = tile.height
             radius = Int((r * 2).rounded())
         }
     }
     private var edgeKey: EdgeKey?
     private var shadowKey: ShadowKey?
+    private var lastShadow = true
 
     // Keep both caps at native resolution. Only the middle of a constant strip
     // can expand. Short axes stay intact, even on a one-row menu.
@@ -76,6 +77,10 @@ import UIKit
 
     // Only edge pixels and the outer shadow; the host draws its own live blur.
     @objc(drawOn:rect:radius:) func draw(on host: UIView, rect: CGRect, radius: CGFloat) {
+        draw(on: host, rect: rect, radius: radius, shadow: true)
+    }
+
+    @objc(drawOn:rect:radius:shadow:) func draw(on host: UIView, rect: CGRect, radius: CGFloat, shadow withShadow: Bool) {
         if Self.memoryObserver == nil {
             Self.memoryObserver = NotificationCenter.default.addObserver(
                 forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
@@ -92,63 +97,72 @@ import UIKit
         let nextScale = (scale >= 1 && scale <= 4) ? scale : 2
         let nextDark = host.traitCollection.userInterfaceStyle == .dark
         let nextRadius = min(max(radius, 0), min(128, min(rect.width, rect.height) / 2))
+        let shadowReady = !withShadow ? (shadowLayer.superlayer == nil)
+                                      : (shadowLayer.superlayer === host.layer && shadowLayer.contents != nil)
         if rect == bounds && nextScale == displayScale && nextDark == isDark &&
-           abs(nextRadius - cornerRadius) < 0.01 &&
+           withShadow == lastShadow && abs(nextRadius - cornerRadius) < 0.01 &&
            edgeShadeLayer.superlayer === host.layer && edgeGlowLayer.superlayer === host.layer &&
-           shadowLayer.superlayer === host.layer && edgeShadeLayer.contents != nil && shadowLayer.contents != nil {
+           edgeShadeLayer.contents != nil && shadowReady {
             return
         }
         displayScale = nextScale
         isDark = nextDark
         bounds = rect
         cornerRadius = nextRadius
+        lastShadow = withShadow
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        if shadowLayer.superlayer !== host.layer { host.layer.insertSublayer(shadowLayer, at: 0) }
+        if withShadow {
+            if shadowLayer.superlayer !== host.layer { host.layer.insertSublayer(shadowLayer, at: 0) }
+        } else if shadowLayer.superlayer != nil {
+            shadowLayer.removeFromSuperlayer()
+            shadowLayer.contents = nil
+            shadowLayer.mask = nil
+            shadowKey = nil
+        }
         if edgeShadeLayer.superlayer !== host.layer { host.layer.addSublayer(edgeShadeLayer) }
         if edgeGlowLayer.superlayer !== host.layer {
             edgeGlowLayer.compositingFilter = "plusL"
             host.layer.addSublayer(edgeGlowLayer)
         }
         if edgeShadeLayer.contents == nil || edgeGlowLayer.contents == nil { edgeKey = nil }
-        if shadowLayer.contents == nil { shadowKey = nil }
+        if withShadow && shadowLayer.contents == nil { shadowKey = nil }
         updateEdges()
-        updateShadow()
+        if withShadow { updateShadow() }
     }
 
     private func updateEdges() {
         let scale = displayScale
         let frame = bounds.insetBy(dx: -1, dy: -1)
         let dark = isDark
-        let key = EdgeKey(bounds, scale: scale, radius: cornerRadius, dark: dark)
-        guard key != edgeKey else { return }
         let cap = Int(ceil(max(cornerRadius * scale, 56) + scale)) + 3
         let tile = Tile(frame.size, scale: scale, cap: cap)
-        let pair: (shade: CGImage, glow: CGImage)
-        if let cached = Self.cache.edges[key] {
-            pair = cached
-        } else {
-            let body = bounds.offsetBy(dx: -frame.minX, dy: -frame.minY)
-            let images = Self.edgeImages(tile: tile, body: body, radius: cornerRadius, scale: scale, isDark: dark)
-            guard let shade = images.shade, let glow = images.glow else { return }
-            pair = (shade, glow)
-            if Self.cache.edges.count >= 64 { Self.cache.edges.removeAll(keepingCapacity: true) }
-            Self.cache.edges[key] = pair
+        let key = EdgeKey(tile, scale: scale, radius: cornerRadius, dark: dark)
+        if key != edgeKey || edgeShadeLayer.contents == nil || edgeGlowLayer.contents == nil {
+            let pair: (shade: CGImage, glow: CGImage)
+            if let cached = Self.cache.edges[key] {
+                pair = cached
+            } else {
+                let body = bounds.offsetBy(dx: -frame.minX, dy: -frame.minY)
+                let images = Self.edgeImages(tile: tile, body: body, radius: cornerRadius, scale: scale, isDark: dark)
+                guard let shade = images.shade, let glow = images.glow else { return }
+                pair = (shade, glow)
+                if Self.cache.edges.count >= 128 { Self.cache.edges.removeAll(keepingCapacity: true) }
+                Self.cache.edges[key] = pair
+            }
+            edgeKey = key
+            edgeShadeLayer.contents = pair.shade
+            edgeGlowLayer.contents = pair.glow
         }
-        edgeKey = key
         edgeShadeLayer.frame = frame; edgeGlowLayer.frame = frame
         edgeShadeLayer.contentsCenter = tile.center; edgeGlowLayer.contentsCenter = tile.center
         edgeShadeLayer.contentsScale = scale
         edgeGlowLayer.contentsScale = scale
-        edgeShadeLayer.contents = pair.shade
-        edgeGlowLayer.contents = pair.glow
     }
 
     private func updateShadow() {
         let size = bounds.size
-        let key = ShadowKey(bounds, radius: cornerRadius)
-        guard key != shadowKey else { return }
         let sigma: CGFloat = 2.8
         let offset: CGFloat = 8.03
         let margin = (sigma * 3 + offset).rounded(.up)
@@ -169,22 +183,25 @@ import UIKit
         let scale: CGFloat = 2
         let cap = Int(ceil((margin + corner + abs(offset) + 8 * sigma) * scale)) + 2
         let tile = Tile(outer.size, scale: scale, cap: cap)
-        let image: CGImage
-        if let cached = Self.cache.shadows[key] {
-            image = cached
-        } else {
-            let bar = CGSize(width: size.width - CGFloat(tile.trimX) / scale,
-                             height: size.height - CGFloat(tile.trimY) / scale)
-            guard let built = Self.shadowImage(tile: tile, bar: bar, cornerRadius: corner, margin: margin, sigma: sigma,
-                                               offset: offset, opacity: 0.012, scale: scale) else { return }
-            if Self.cache.shadows.count >= 64 { Self.cache.shadows.removeAll(keepingCapacity: true) }
-            Self.cache.shadows[key] = built
-            image = built
+        let key = ShadowKey(tile, radius: corner)
+        if key != shadowKey || shadowLayer.contents == nil {
+            let image: CGImage
+            if let cached = Self.cache.shadows[key] {
+                image = cached
+            } else {
+                let bar = CGSize(width: size.width - CGFloat(tile.trimX) / scale,
+                                 height: size.height - CGFloat(tile.trimY) / scale)
+                guard let built = Self.shadowImage(tile: tile, bar: bar, cornerRadius: corner, margin: margin, sigma: sigma,
+                                                   offset: offset, opacity: 0.012, scale: scale) else { return }
+                if Self.cache.shadows.count >= 128 { Self.cache.shadows.removeAll(keepingCapacity: true) }
+                Self.cache.shadows[key] = built
+                image = built
+            }
+            shadowKey = key
+            shadowLayer.contents = image
         }
-        shadowKey = key
         shadowLayer.contentsScale = scale
         shadowLayer.contentsCenter = tile.center
-        shadowLayer.contents = image
     }
 
     static func ngRimCoverage(_ distance: CGFloat, normalX: CGFloat, normalY: CGFloat) -> CGFloat {
@@ -203,7 +220,7 @@ import UIKit
 
     private static func edgeImages(tile: Tile, body: CGRect, radius requestedRadius: CGFloat, scale: CGFloat, isDark: Bool) -> (shade: CGImage?, glow: CGImage?) {
         let width = tile.width, height = tile.height
-        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return (nil, nil) }
+        guard width > 0, height > 0, let space = Self.sRGBSpace else { return (nil, nil) }
         var shade = [UInt8](repeating: 0, count: width * height * 4)
         var glow = [UInt8](repeating: 0, count: width * height * 4)
         let glowProfile = isDark ? darkEdgeGlow : lightEdgeGlow
@@ -334,7 +351,7 @@ import UIKit
             }
             for pixel in (rows + first)..<height { flush(pixel) }
         }
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let space = Self.sRGBSpace else { return nil }
         return bytes.withUnsafeMutableBytes { buffer -> CGImage? in
             CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
         }
