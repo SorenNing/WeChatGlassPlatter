@@ -1448,11 +1448,16 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
             : [UIColor colorWithWhite:0.25 alpha:1.0];
         WGPFlipBubbleText(host, replyColor, 4, nil);
     }
-    CGRect drawRect = p.bounds;
-    if (lightGlass && (joinTop || joinBottom)) {
-        CGFloat topPad = joinTop ? 24.0 : 0.0;
-        CGFloat botPad = joinBottom ? 24.0 : 0.0;
-        drawRect = CGRectMake(0, -topPad, p.bounds.size.width, p.bounds.size.height + topPad + botPad);
+    if (lightGlass) {
+        CGRect drawRect = p.bounds;
+        BOOL segmented = (joinTop || joinBottom);
+        if (segmented) {
+            CGFloat topPad = joinTop ? 24.0 : 0.0;
+            CGFloat botPad = joinBottom ? 24.0 : 0.0;
+            drawRect = CGRectMake(0, -topPad, p.bounds.size.width, p.bounds.size.height + topPad + botPad);
+        }
+        [b.glass drawBubbleOn:p rect:drawRect radius:radius shadow:!segmented];
+    } else {
+        [b.glass drawOn:p rect:p.bounds radius:radius shadow:YES];
     }
-    [b.glass drawOn:p rect:drawRect radius:radius shadow:!lightGlass];
 }

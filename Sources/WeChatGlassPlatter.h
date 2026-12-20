@@ -6,6 +6,7 @@
 + (UIBlurEffect *)materialForView:(UIView *)view;
 - (void)drawOn:(UIView *)host rect:(CGRect)rect radius:(CGFloat)radius;
 - (void)drawOn:(UIView *)host rect:(CGRect)rect radius:(CGFloat)radius shadow:(BOOL)withShadow;
+- (void)drawBubbleOn:(UIView *)host rect:(CGRect)rect radius:(CGFloat)radius shadow:(BOOL)withShadow;
 - (void)detach;
 @end
 
