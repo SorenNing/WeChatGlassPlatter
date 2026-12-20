@@ -19,6 +19,7 @@ typedef NS_ENUM(NSUInteger, WGPSlot) { WGPDirect, WGPArray, WGPConfig, WGPOwned 
 // the clipped body. Its owner, never the window, controls lifetime.
 @interface WGPPlatter : UIView
 @property(nonatomic,strong) UIVisualEffectView *body;
+@property(nonatomic,strong) CALayer *rimLayer;
 @property(nonatomic,weak) UIView *owner;
 @property(nonatomic) UIUserInterfaceStyle style;
 - (UIVisualEffectView *)ensureBody;

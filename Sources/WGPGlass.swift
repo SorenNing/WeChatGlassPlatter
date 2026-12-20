@@ -167,17 +167,10 @@ import UIKit
         let offset: CGFloat = 8.03
         let margin = (sigma * 3 + offset).rounded(.up)
         shadowLayer.frame = bounds.insetBy(dx: -margin, dy: -margin)
-        // Use the actual bounds, with circle corners shared by material and shadow.
+        if shadowLayer.mask != nil { shadowLayer.mask = nil }
         let outer = shadowLayer.bounds
         let body = outer.insetBy(dx: margin, dy: margin)
         let corner = min(max(cornerRadius, 0), min(body.width, body.height) / 2)
-        let outside = UIBezierPath(rect: outer)
-        outside.append(UIBezierPath(roundedRect: body, cornerRadius: corner))
-        let mask = (shadowLayer.mask as? CAShapeLayer) ?? CAShapeLayer()
-        mask.frame = outer
-        mask.path = outside.cgPath
-        mask.fillRule = .evenOdd
-        shadowLayer.mask = mask
         // Preserve the 2x shadow, its offset and the complete rounded ends.
         // 8 sigma leaves < 1e-14 coverage outside the retained blur margin.
         let scale: CGFloat = 2
@@ -321,12 +314,32 @@ import UIKit
         var previous: CGFloat = -1
         coverage.withUnsafeMutableBufferPointer { output in
             guard let base = output.baseAddress else { return }
-            // Flush each row as soon as its last contribution arrives.
+            // Flush each row as soon as its last contribution arrives, punching out the body hole
+            // directly in the bitmap to avoid GPU offscreen CAShapeLayer masking.
+            let bodyTop = left
+            let bodyBottom = left + bar.height * scale
+            let cx = left + bar.width * scale / 2
+            let cy = bodyTop + bar.height * scale / 2
+            let sx = max(bar.width * scale / 2 - radius, 0)
+            let sy = max(bar.height * scale / 2 - radius, 0)
+            let r2 = radius * radius
             func flush(_ pixel: Int) {
                 let src = base.advanced(by: (pixel % slots) * width)
                 let start = pixel * width * 4 + 3
+                let py = CGFloat(pixel) + 0.5
+                let inY = py > bodyTop && py < bodyBottom
+                let qy = max(abs(py - cy) - sy, 0)
+                let qy2 = qy * qy
                 for i in 0..<width {
-                    bytes[start + i * 4] = UInt8(min(max(CGFloat(src[i]) * opacity, 0), 1) * 255 + 0.5)
+                    var alpha: UInt8 = UInt8(min(max(CGFloat(src[i]) * opacity, 0), 1) * 255 + 0.5)
+                    if inY && alpha > 0 {
+                        let px = CGFloat(i) + 0.5
+                        if px > left && px < right {
+                            let qx = max(abs(px - cx) - sx, 0)
+                            if qx * qx + qy2 < r2 { alpha = 0 }
+                        }
+                    }
+                    bytes[start + i * 4] = alpha
                     src[i] = 0
                 }
             }

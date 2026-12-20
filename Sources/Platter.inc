@@ -830,20 +830,43 @@ static void WGPFlipBubbleOwnerFast(UIView *owner, UIColor *color, UIView *reply)
     WGPFlipBubbleText(owner, color, 3, reply);
 }
 
+static BOOL WGPBoolMsg(id obj, SEL sel) {
+    return (obj && sel && [obj respondsToSelector:sel]) ? ((BOOL (*)(id,SEL))objc_msgSend)(obj, sel) : NO;
+}
+
 static void WGPBubbleSegmentFlags(UIView *owner, BOOL *joinTop, BOOL *joinBottom) {
     *joinTop = NO;
     *joinBottom = NO;
-    SEL vmSel = NSSelectorFromString(@"viewModel");
-    if (!owner || ![owner respondsToSelector:vmSel]) return;
-    id vm = ((id (*)(id,SEL))objc_msgSend)(owner, vmSel);
-    Class subCls = NSClassFromString(@"TextMessageSubViewModel");
-    if (!vm || !subCls || ![vm isKindOfClass:subCls]) return;
-    SEL firstSel = NSSelectorFromString(@"b_isFirstMessage");
-    SEL midSel = NSSelectorFromString(@"b_isMiddleMessage");
-    SEL lastSel = NSSelectorFromString(@"b_isLastMessage");
-    BOOL isFirst = [vm respondsToSelector:firstSel] ? ((BOOL (*)(id,SEL))objc_msgSend)(vm, firstSel) : NO;
-    BOOL isMid = [vm respondsToSelector:midSel] ? ((BOOL (*)(id,SEL))objc_msgSend)(vm, midSel) : NO;
-    BOOL isLast = [vm respondsToSelector:lastSel] ? ((BOOL (*)(id,SEL))objc_msgSend)(vm, lastSel) : NO;
+    if (!owner) return;
+    static SEL vmSel, splitSel, firstSel, bFirstSel, midSel, bMidSel, lastSel, bLastSel;
+    static Class subCls;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        vmSel = NSSelectorFromString(@"viewModel");
+        splitSel = NSSelectorFromString(@"isLongSplitMessage");
+        firstSel = NSSelectorFromString(@"isFirstMessage");
+        bFirstSel = NSSelectorFromString(@"b_isFirstMessage");
+        midSel = NSSelectorFromString(@"isMiddleMessage");
+        bMidSel = NSSelectorFromString(@"b_isMiddleMessage");
+        lastSel = NSSelectorFromString(@"isLastMessage");
+        bLastSel = NSSelectorFromString(@"b_isLastMessage");
+        subCls = NSClassFromString(@"TextMessageSubViewModel");
+    });
+    id vm = [owner respondsToSelector:vmSel] ? ((id (*)(id,SEL))objc_msgSend)(owner, vmSel) : nil;
+    if (!vm) {
+        Ivar iv = class_getInstanceVariable(owner.class, "m_viewModel");
+        if (iv) {
+            const char *t = ivar_getTypeEncoding(iv);
+            if (t && t[0] == '@') vm = object_getIvar(owner, iv);
+        }
+    }
+    if (!vm) return;
+    BOOL isSub = (subCls && [vm isKindOfClass:subCls]);
+    BOOL isSplit = isSub || WGPBoolMsg(vm, splitSel);
+    BOOL isMid = WGPBoolMsg(vm, midSel) || WGPBoolMsg(vm, bMidSel);
+    BOOL isFirst = WGPBoolMsg(vm, firstSel) || WGPBoolMsg(vm, bFirstSel);
+    BOOL isLast = WGPBoolMsg(vm, lastSel) || WGPBoolMsg(vm, bLastSel);
+    if (!isSplit && !isMid && !(isFirst && !isLast) && !(isLast && !isFirst)) return;
     if (isMid) {
         *joinTop = YES;
         *joinBottom = YES;
@@ -1246,9 +1269,12 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     if (role == WGPBubble) WGPBubbleSegmentFlags(owner, &joinTop, &joinBottom);
     if (lightGlass) {
         p.backgroundColor = (style == UIUserInterfaceStyleDark)
-            ? [UIColor colorWithWhite:1.0 alpha:0.08]
-            : [UIColor colorWithWhite:1.0 alpha:0.55];
+            ? [UIColor colorWithWhite:1.0 alpha:0.09]
+            : [UIColor colorWithWhite:1.0 alpha:0.62];
         p.layer.cornerCurve = kCACornerCurveContinuous;
+        CGColorRef borderCol = (style == UIUserInterfaceStyleDark)
+            ? [UIColor colorWithWhite:1.0 alpha:0.20].CGColor
+            : [UIColor colorWithWhite:0.0 alpha:0.09].CGColor;
         if (joinTop || joinBottom) {
             p.clipsToBounds = YES;
             CACornerMask mask = 0;
@@ -1256,16 +1282,34 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
             if (!joinBottom) mask |= (kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner);
             p.layer.maskedCorners = mask;
             p.layer.cornerRadius = (joinTop && joinBottom) ? 0 : radius;
+            p.layer.borderWidth = 0;
+            if (!p.rimLayer) {
+                p.rimLayer = [CALayer layer];
+                p.rimLayer.cornerCurve = kCACornerCurveContinuous;
+                [p.layer addSublayer:p.rimLayer];
+            }
+            CGFloat topPad = joinTop ? 24.0 : 0.0;
+            CGFloat botPad = joinBottom ? 24.0 : 0.0;
+            p.rimLayer.hidden = NO;
+            p.rimLayer.frame = CGRectMake(0, -topPad, frame.size.width, frame.size.height + topPad + botPad);
+            p.rimLayer.cornerRadius = radius;
+            p.rimLayer.borderWidth = 0.5;
+            p.rimLayer.borderColor = borderCol;
         } else {
             p.clipsToBounds = NO;
             p.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner |
                                     kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
             p.layer.cornerRadius = radius;
+            p.layer.borderWidth = 0.5;
+            p.layer.borderColor = borderCol;
+            if (p.rimLayer) p.rimLayer.hidden = YES;
         }
     } else {
         p.clipsToBounds = NO;
         p.backgroundColor = UIColor.clearColor;
         p.layer.cornerRadius = 0;
+        p.layer.borderWidth = 0;
+        if (p.rimLayer) p.rimLayer.hidden = YES;
     }
     if (!CGRectEqualToRect(p.frame, frame)) p.frame = frame;
     if (!lightGlass && p.body) {
@@ -1316,11 +1360,9 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
             : [UIColor colorWithWhite:0.25 alpha:1.0];
         WGPFlipBubbleText(host, replyColor, 4, nil);
     }
-    CGRect drawRect = p.bounds;
-    if (joinTop || joinBottom) {
-        CGFloat topPad = joinTop ? 24.0 : 0.0;
-        CGFloat botPad = joinBottom ? 24.0 : 0.0;
-        drawRect = CGRectMake(0, -topPad, p.bounds.size.width, p.bounds.size.height + topPad + botPad);
+    if (lightGlass) {
+        [b.glass detach];
+    } else {
+        [b.glass drawOn:p rect:p.bounds radius:radius shadow:YES];
     }
-    [b.glass drawOn:p rect:drawRect radius:radius shadow:!lightGlass];
 }
