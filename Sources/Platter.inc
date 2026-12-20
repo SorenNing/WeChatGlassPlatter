@@ -1266,6 +1266,15 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
     }
 }
 
+static WGPPlatter *WGPCreatePlatter(CGRect frame, UIView *owner, BOOL sibling) {
+    WGPPlatter *p = [[WGPPlatter alloc] initWithFrame:frame];
+    p.owner = owner;
+    p.accessibilityIdentifier = @"com.ning.wechatglassplatter.single";
+    p.autoresizingMask = sibling ? UIViewAutoresizingNone :
+        (UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight);
+    return p;
+}
+
 static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
     UIView *host = b.host;
     UIView *parent = host.superview;
@@ -1334,11 +1343,7 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         }
     }
     if (!p) {
-        b.platter = p = [[WGPPlatter alloc] initWithFrame:frame];
-        p.owner = owner;
-        p.accessibilityIdentifier = @"com.ning.wechatglassplatter.single";
-        p.autoresizingMask = sibling ? UIViewAutoresizingNone :
-            (UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight);
+        b.platter = p = WGPCreatePlatter(frame, owner, sibling);
     }
     UIUserInterfaceStyle style = host.traitCollection.userInterfaceStyle;
     BOOL lightGlass = (role == WGPBubble || role == WGPReply);
@@ -1370,9 +1375,14 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         }
     }
     if (lightGlass) {
+        if (role == WGPBubble && parent && parent.clipsToBounds &&
+            ![parent isKindOfClass:UITableViewCell.class] && ![parent isKindOfClass:UIScrollView.class] &&
+            ![parent isKindOfClass:UIWindow.class]) {
+            parent.clipsToBounds = NO;
+        }
         p.backgroundColor = (style == UIUserInterfaceStyleDark)
-            ? [UIColor colorWithWhite:1.0 alpha:0.08]
-            : [UIColor colorWithWhite:1.0 alpha:0.55];
+            ? [UIColor colorWithWhite:1.0 alpha:0.12]
+            : [UIColor colorWithWhite:1.0 alpha:0.46];
         p.layer.cornerCurve = kCACornerCurveContinuous;
         p.layer.borderWidth = 0;
         if (p.rimLayer) p.rimLayer.hidden = YES;
