@@ -686,7 +686,14 @@ static void WGPClearToolBgNode(WGPBinding *tb, UIView *node, UIView *tool, int d
         BOOL wideBg = ts.width > 0 && r.size.width >= ts.width * 0.85 && r.size.height >= 24 && r.size.height <= ts.height + 4;
         BOOL sepLine = ts.width > 0 && r.size.width >= ts.width * 0.80 && r.size.height <= 2.0;
         BOOL namedBg = [cn containsString:@"Background"] || [cn containsString:@"BgView"] || [cn containsString:@"ToolView"];
-        if (sepLine) {
+        BOOL quickPill = (r.size.height >= 22 && r.size.height <= 42 && r.size.width >= 44 && r.size.width <= 140 &&
+                          (node.layer.cornerRadius >= 10 || [node isKindOfClass:UICollectionViewCell.class]));
+        if (quickPill && WGPHasVisibleFill(node)) {
+            UIUserInterfaceStyle st = tool.traitCollection.userInterfaceStyle;
+            node.backgroundColor = (st == UIUserInterfaceStyleDark)
+                ? [UIColor colorWithWhite:1.0 alpha:0.14]
+                : [UIColor colorWithWhite:1.0 alpha:0.42];
+        } else if (sepLine) {
             WGPClearSkin(tb, node);
             [tb lockSkinView:node];
             if (!node.subviews.count) WGPFadeLeaf(tb, node);
@@ -724,14 +731,16 @@ static void WGPRefreshInputToolBackdrop(UIView *tool) {
     UIUserInterfaceStyle style = tool.traitCollection.userInterfaceStyle;
     [p ensureBody];
     if (!p.body.effect || p.style != style || !WGPEqual(p.body.effect, tb.applied)) {
-        p.body.effect = [WGPGlass materialForView:tool];
+        p.body.effect = [WGPGlass thinMaterialForView:tool];
         p.style = style;
         tb.applied = (UIBlurEffect *)p.body.effect;
     }
     if (!p.body.effect) return;
     p.body.hidden = NO;
     p.clipsToBounds = NO;
-    p.backgroundColor = UIColor.clearColor;
+    p.backgroundColor = (style == UIUserInterfaceStyleDark)
+        ? [UIColor colorWithWhite:0.08 alpha:0.18]
+        : [UIColor colorWithWhite:1.0 alpha:0.16];
     CGRect frame = tool.bounds;
     if (!CGRectEqualToRect(p.frame, frame)) p.frame = frame;
     CGFloat radius = 20.0;

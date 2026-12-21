@@ -4,6 +4,7 @@
 
 static BOOL WGPHasVisibleFill(UIView *v);
 static void WGPRefresh(UIView *owner, WGPRole role);
+static void WGPRelease(UIView *owner, WGPBinding *b);
 
 static UIView *WGPAncestor(UIView *v, NSString *name) {
     Class cls = NSClassFromString(name);
@@ -1141,9 +1142,22 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         WGPAdaptMenuNode(b, host, lightMode, 5);
     }
     if (role == WGPChat || role == WGPComment) {
+        UIView *growBg = WGPIvarView(host, "_backgroundView");
+        if (growBg) {
+            WGPClearSkin(b, growBg);
+            [b lockSkinView:growBg];
+            if ([growBg isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)growBg);
+            if (!growBg.subviews.count) WGPFadeLeaf(b, growBg);
+        }
+        UIView *innerTv = WGPIvarView(host, "_textView");
+        if (innerTv) {
+            WGPClearSkin(b, innerTv);
+            [b lockSkinView:innerTv];
+        }
         UIView *back = WGPBackingView(host);
         if (back) {
             WGPClearSkin(b, back);
+            [b lockSkinView:back];
             if ([back isKindOfClass:UIImageView.class]) WGPClearImage(b, (UIImageView *)back);
             WGPFadeLeaf(b, back);
         }
@@ -1450,7 +1464,22 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
             : [UIColor colorWithWhite:0.08 alpha:1.0];
         WGPFlipBubbleOwnerFast(owner, txtColor, reply);
         if (reply && !reply.hidden && reply.alpha > 0.05 && WGPGeometry(reply)) {
-            WGPRefresh(reply, WGPReply);
+            CGRect replyRect = [reply convertRect:reply.bounds toView:parent];
+            CGRect inter = CGRectIntersection(replyRect, frame);
+            CGFloat replyArea = replyRect.size.width * replyRect.size.height;
+            CGFloat interArea = CGRectIsNull(inter) ? 0.0 : (inter.size.width * inter.size.height);
+            BOOL overlapsBubble = (replyArea > 0 && interArea >= replyArea * 0.45);
+            if (overlapsBubble) {
+                WGPBinding *rb = objc_getAssociatedObject(reply, &kBinding);
+                if (rb) WGPRelease(reply, rb);
+                WGPClearReplyTree(b, reply, reply, 3);
+                UIColor *replyColor = (style == UIUserInterfaceStyleDark)
+                    ? [UIColor colorWithWhite:1.0 alpha:0.86]
+                    : [UIColor colorWithWhite:0.20 alpha:1.0];
+                WGPFlipBubbleText(reply, replyColor, 4, nil);
+            } else {
+                WGPRefresh(reply, WGPReply);
+            }
         }
     } else if (role == WGPReply) {
         UIColor *replyColor = (style == UIUserInterfaceStyleDark)
