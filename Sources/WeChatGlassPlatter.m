@@ -673,10 +673,9 @@ static void WGPScanInputToolButtons(UIView *node, UIView *tool, UIView *editor, 
 static char kToolBgBinding;
 static void WGPClearToolBgNode(WGPBinding *tb, UIView *node, UIView *tool, int depth) {
     if (!node || depth <= 0 || node.hidden || [node isKindOfClass:WGPPlatter.class] || WGPExcluded(node)) return;
-    if ([node isKindOfClass:UIControl.class] || [node isKindOfClass:UITextView.class] ||
-        [node isKindOfClass:UITextField.class] || [node isKindOfClass:UILabel.class]) return;
+    if ([node isKindOfClass:UITextView.class] || [node isKindOfClass:UITextField.class] || [node isKindOfClass:UILabel.class]) return;
     NSString *cn = NSStringFromClass(node.class);
-    if ([cn containsString:@"GrowTextView"] || [cn containsString:@"Button"] || [cn containsString:@"CollectionView"]) return;
+    if ([cn containsString:@"GrowTextView"]) return;
     if (node == tool) {
         WGPClearSkin(tb, node);
         [tb lockSkinView:node];
@@ -686,23 +685,30 @@ static void WGPClearToolBgNode(WGPBinding *tb, UIView *node, UIView *tool, int d
         BOOL wideBg = ts.width > 0 && r.size.width >= ts.width * 0.85 && r.size.height >= 24 && r.size.height <= ts.height + 4;
         BOOL sepLine = ts.width > 0 && r.size.width >= ts.width * 0.80 && r.size.height <= 2.0;
         BOOL namedBg = [cn containsString:@"Background"] || [cn containsString:@"BgView"] || [cn containsString:@"ToolView"];
-        BOOL quickPill = (r.size.height >= 22 && r.size.height <= 42 && r.size.width >= 44 && r.size.width <= 140 &&
-                          (node.layer.cornerRadius >= 10 || [node isKindOfClass:UICollectionViewCell.class]));
-        if (quickPill && WGPHasVisibleFill(node)) {
+        BOOL quickPill = (r.size.height >= 20 && r.size.height <= 44 && r.size.width >= 40 && r.size.width <= 150 &&
+                          (node.layer.cornerRadius >= 8 || [node isKindOfClass:UICollectionViewCell.class] || [cn containsString:@"Quick"]));
+        if (quickPill) {
             UIUserInterfaceStyle st = tool.traitCollection.userInterfaceStyle;
-            node.backgroundColor = (st == UIUserInterfaceStyleDark)
-                ? [UIColor colorWithWhite:1.0 alpha:0.14]
-                : [UIColor colorWithWhite:1.0 alpha:0.42];
-        } else if (sepLine) {
-            WGPClearSkin(tb, node);
-            [tb lockSkinView:node];
-            if (!node.subviews.count) WGPFadeLeaf(tb, node);
-        } else if (wideBg || namedBg) {
-            WGPClearSkin(tb, node);
-            [tb lockSkinView:node];
-            if ([node isKindOfClass:UIImageView.class]) {
-                WGPClearImage(tb, (UIImageView *)node);
+            if (WGPHasVisibleFill(node)) {
+                node.backgroundColor = (st == UIUserInterfaceStyleDark)
+                    ? [UIColor colorWithWhite:1.0 alpha:0.14]
+                    : [UIColor colorWithWhite:1.0 alpha:0.35];
+            }
+            if ([node isKindOfClass:UIButton.class]) {
+                [(UIButton *)node setBackgroundImage:nil forState:UIControlStateNormal];
+            }
+        } else if (![node isKindOfClass:UIControl.class] && ![cn containsString:@"Button"]) {
+            if (sepLine) {
+                WGPClearSkin(tb, node);
+                [tb lockSkinView:node];
                 if (!node.subviews.count) WGPFadeLeaf(tb, node);
+            } else if (wideBg || namedBg) {
+                WGPClearSkin(tb, node);
+                [tb lockSkinView:node];
+                if ([node isKindOfClass:UIImageView.class]) {
+                    WGPClearImage(tb, (UIImageView *)node);
+                    if (!node.subviews.count) WGPFadeLeaf(tb, node);
+                }
             }
         }
     }
@@ -731,16 +737,14 @@ static void WGPRefreshInputToolBackdrop(UIView *tool) {
     UIUserInterfaceStyle style = tool.traitCollection.userInterfaceStyle;
     [p ensureBody];
     if (!p.body.effect || p.style != style || !WGPEqual(p.body.effect, tb.applied)) {
-        p.body.effect = [WGPGlass thinMaterialForView:tool];
+        p.body.effect = [WGPGlass ultraThinMaterialForView:tool];
         p.style = style;
         tb.applied = (UIBlurEffect *)p.body.effect;
     }
     if (!p.body.effect) return;
     p.body.hidden = NO;
     p.clipsToBounds = NO;
-    p.backgroundColor = (style == UIUserInterfaceStyleDark)
-        ? [UIColor colorWithWhite:0.08 alpha:0.18]
-        : [UIColor colorWithWhite:1.0 alpha:0.16];
+    p.backgroundColor = UIColor.clearColor;
     CGRect frame = tool.bounds;
     if (!CGRectEqualToRect(p.frame, frame)) p.frame = frame;
     CGFloat radius = 20.0;
@@ -754,7 +758,7 @@ static void WGPRefreshInputToolBackdrop(UIView *tool) {
     if (p.alpha != 1.0) p.alpha = 1.0;
 
     // Clear solid white/grey backgrounds on MMInputToolView and its wide background layers.
-    WGPClearToolBgNode(tb, tool, tool, 3);
+    WGPClearToolBgNode(tb, tool, tool, 6);
     const char *bgIvars[] = {"_toolView", "m_keyboardBackgroundView", "_fakeTextBackgroundView"};
     for (size_t i = 0; i < sizeof(bgIvars) / sizeof(bgIvars[0]); i++) {
         UIView *bv = WGPIvarView(tool, bgIvars[i]);

@@ -994,11 +994,16 @@ static void WGPClearReplyTree(WGPBinding *b, UIView *node, UIView *root, int dep
         if ([sn containsString:@"RichTextView"]) continue;
         CGRect sr = [sub convertRect:sub.bounds toView:root];
         BOOL coversBg = rs.width > 0 && rs.height > 0 &&
-            sr.size.width >= rs.width * 0.70 && sr.size.height >= rs.height * 0.70;
+            sr.size.width >= rs.width * 0.45 && sr.size.height >= rs.height * 0.45;
         BOOL namedBg = [sn containsString:@"Background"] || [sn containsString:@"Bg"] || [sn containsString:@"Backdrop"];
         if (coversBg || namedBg) {
             WGPClearSkin(b, sub);
             [b lockSkinView:sub];
+            if ([sub isKindOfClass:UIButton.class]) {
+                UIButton *sbtn = (UIButton *)sub;
+                [sbtn setBackgroundImage:nil forState:UIControlStateNormal];
+                [sbtn setBackgroundImage:nil forState:UIControlStateHighlighted];
+            }
             if ([sub isKindOfClass:UIImageView.class]) {
                 WGPClearImage(b, (UIImageView *)sub);
                 if (!WGPBubbleHasContent(sub, 2)) WGPFadeLeaf(b, sub);
@@ -1036,7 +1041,7 @@ static void WGPPlainBase(WGPBinding *b, UIView *owner, WGPRole role) {
         return;
     }
     if (role == WGPReply) {
-        WGPClearReplyTree(b, host, host, 3);
+        WGPClearReplyTree(b, host, host, 5);
         return;
     }
     if ([host isKindOfClass:UIButton.class]) {
@@ -1396,7 +1401,7 @@ static void WGPPin(UIView *owner, WGPBinding *b, WGPRole role) {
         }
         p.backgroundColor = (style == UIUserInterfaceStyleDark)
             ? [UIColor colorWithWhite:1.0 alpha:0.12]
-            : [UIColor colorWithWhite:1.0 alpha:0.46];
+            : [UIColor colorWithWhite:1.0 alpha:0.34];
         p.layer.cornerCurve = kCACornerCurveContinuous;
         p.layer.borderWidth = 0;
         if (p.rimLayer) p.rimLayer.hidden = YES;

@@ -14,17 +14,15 @@ import UIKit
         let dark = view.traitCollection.userInterfaceStyle == .dark
         return UIBlurEffect(style: dark ? .systemThinMaterialDark : .systemThinMaterialLight)
     }
+    @objc(ultraThinMaterialForView:) static func ultraThinMaterial(for view: UIView) -> UIBlurEffect {
+        let dark = view.traitCollection.userInterfaceStyle == .dark
+        return UIBlurEffect(style: dark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
+    }
     private static let darkEdgeGlow: [CGFloat] = [53, 38, 25, 10, 8, 7, 6, 5, 4, 4, 3, 3, 2, 2, 2, 1, 1]
     private static let lightEdgeGlow: [CGFloat] = [43, 30, 17, 6, 4, 3, 2, 2, 1, 1]
-    private struct BubbleTemplateKey: Hashable {
-        let scale: Int
-        let dark: Bool
-    }
     private struct CacheBox {
         var edges: [EdgeKey: (shade: CGImage, glow: CGImage)] = [:]
         var shadows: [ShadowKey: CGImage] = [:]
-        var bubbleEdges: [BubbleTemplateKey: (shade: CGImage, glow: CGImage, center: CGRect)] = [:]
-        var bubbleShadow: (image: CGImage, center: CGRect, margin: CGFloat)?
     }
     private static var cache = CacheBox()
     private static var memoryObserver: NSObjectProtocol?
@@ -111,8 +109,6 @@ import UIKit
                 Task { @MainActor in
                     Self.cache.edges.removeAll(keepingCapacity: false)
                     Self.cache.shadows.removeAll(keepingCapacity: false)
-                    Self.cache.bubbleEdges.removeAll(keepingCapacity: false)
-                    Self.cache.bubbleShadow = nil
                 }
             }
         }
@@ -158,158 +154,8 @@ import UIKit
         }
         if edgeShadeLayer.contents == nil || edgeGlowLayer.contents == nil { edgeKey = nil }
         if withShadow && shadowLayer.contents == nil { shadowKey = nil }
-        if isBubble {
-            updateBubbleEdges()
-            if withShadow { updateBubbleShadow() }
-        } else {
-            updateEdges(bubble: false)
-            if withShadow { updateShadow(bubble: false) }
-        }
-    }
-
-    // Fixed-size 9-slice template shared by ALL chat bubbles/replies (0 CPU work while scrolling).
-    // Draws the outer dark rim strictly inside bounds [0..2px] so parent clipping never eats it.
-    private func updateBubbleEdges() {
-        let scale = displayScale
-        let dark = isDark
-        let tKey = BubbleTemplateKey(scale: Int((scale * 10).rounded()), dark: dark)
-        let tpl: (shade: CGImage, glow: CGImage, center: CGRect)
-        if let cached = Self.cache.bubbleEdges[tKey] {
-            tpl = cached
-        } else {
-            guard let built = Self.buildBubbleEdgeTemplate(scale: scale, isDark: dark) else { return }
-            Self.cache.bubbleEdges[tKey] = built
-            tpl = built
-        }
-        edgeShadeLayer.contents = tpl.shade
-        edgeGlowLayer.contents = tpl.glow
-        edgeShadeLayer.frame = bounds
-        edgeGlowLayer.frame = bounds
-        edgeShadeLayer.contentsCenter = tpl.center
-        edgeGlowLayer.contentsCenter = tpl.center
-        edgeShadeLayer.contentsScale = scale
-        edgeGlowLayer.contentsScale = scale
-    }
-
-    private func updateBubbleShadow() {
-        let tpl: (image: CGImage, center: CGRect, margin: CGFloat)
-        if let cached = Self.cache.bubbleShadow {
-            tpl = cached
-        } else {
-            guard let built = Self.buildBubbleShadowTemplate() else { return }
-            Self.cache.bubbleShadow = built
-            tpl = built
-        }
-        if shadowLayer.mask != nil { shadowLayer.mask = nil }
-        shadowLayer.contents = tpl.image
-        shadowLayer.frame = bounds.insetBy(dx: -tpl.margin, dy: -tpl.margin)
-        shadowLayer.contentsScale = 2
-        shadowLayer.contentsCenter = tpl.center
-    }
-
-    private static func buildBubbleEdgeTemplate(scale: CGFloat, isDark: Bool) -> (shade: CGImage, glow: CGImage, center: CGRect)? {
-        guard let space = Self.sRGBSpace else { return nil }
-        // 40pt x 40pt template with 18pt corner radius -> cap = 19pt, center = 2pt stretchable strip.
-        let bodyPt: CGFloat = 40
-        let radiusPt: CGFloat = 18
-        let px = Int((bodyPt * scale).rounded())
-        guard px >= 16 else { return nil }
-        var shade = [UInt8](repeating: 0, count: px * px * 4)
-        var glow = [UInt8](repeating: 0, count: px * px * 4)
-        let glowProfile = isDark ? darkEdgeGlow : lightEdgeGlow
-        let radius = radiusPt * scale
-        let half = CGFloat(px) / 2
-        let straight = half - radius
-        func profile(_ values: [CGFloat], at depth: CGFloat) -> CGFloat {
-            let position = depth - 0.5
-            guard position < CGFloat(values.count - 1) else { return 0 }
-            if position <= 0 { return values[0] }
-            let index = Int(position)
-            let fraction = position - CGFloat(index)
-            return values[index] + (values[index + 1] - values[index]) * fraction
-        }
-        for y in 0..<px {
-            let dy = CGFloat(y) + 0.5 - half
-            let sy: CGFloat = dy < 0 ? -1 : 1
-            for x in 0..<px {
-                let dx = CGFloat(x) + 0.5 - half
-                let qx = abs(dx) - straight, qy = abs(dy) - straight
-                let normalX: CGFloat, normalY: CGFloat, distance: CGFloat
-                if qx > 0 && qy > 0 {
-                    let length = (qx * qx + qy * qy).squareRoot()
-                    distance = length - radius
-                    normalX = qx / length
-                    normalY = sy * qy / length
-                } else if qx > qy {
-                    distance = qx - radius
-                    normalX = 1
-                    normalY = 0
-                } else {
-                    distance = qy - radius
-                    normalX = 0
-                    normalY = sy
-                }
-                if distance > 0.5 { continue }
-                let inside = ngRimCoverage(distance, normalX: normalX, normalY: normalY)
-                if inside <= 0 { continue }
-                let depth = max(-distance, 0)
-                let nx2 = normalX * normalX
-                let side = nx2 * nx2 * nx2
-                let vertical: CGFloat = normalY == 0 ? 0 : (normalX == 0 ? 1 : pow(normalY * normalY, 0.8))
-                // Draw crisp 1.5px dark glass rim strictly INSIDE bounds so it can never be clipped.
-                var shadeAlpha: CGFloat = 0
-                if depth < 2.2 {
-                    let rimW = max(0, 1.0 - depth / 2.2)
-                    shadeAlpha += rimW * (isDark ? (0.16 + 0.34 * side) : (0.16 + 0.18 * side)) * inside
-                }
-                if normalY < 0 {
-                    let t = (depth - 22) / 14
-                    shadeAlpha += 0.018 * exp(-t * t) * normalY * normalY * inside
-                }
-                if normalX != 0 {
-                    let t = depth / 26
-                    shadeAlpha += 0.022 * exp(-t * t) * normalX * normalX * inside
-                }
-                let rimFactor = max(vertical, 0.42)
-                let glowMul: CGFloat = isDark ? 1.55 : 1.75
-                let glowLevel = profile(glowProfile, at: depth) * rimFactor * inside * glowMul
-                let off = (y * px + x) * 4
-                shade[off + 3] = UInt8(min(max(shadeAlpha, 0), 1) * 255)
-                let gByte = UInt8(min(max(glowLevel, 0), 255))
-                glow[off] = gByte
-                glow[off + 1] = gByte
-                glow[off + 2] = gByte
-                glow[off + 3] = gByte
-            }
-        }
-        func makeImg(_ bytes: inout [UInt8]) -> CGImage? {
-            bytes.withUnsafeMutableBytes { buf -> CGImage? in
-                CGContext(data: buf.baseAddress, width: px, height: px, bitsPerComponent: 8, bytesPerRow: px * 4,
-                          space: space, bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue)?.makeImage()
-            }
-        }
-        guard let sImg = makeImg(&shade), let gImg = makeImg(&glow) else { return nil }
-        let capFrac = (radiusPt + 1.0) / bodyPt
-        let center = CGRect(x: capFrac, y: capFrac, width: 1 - 2 * capFrac, height: 1 - 2 * capFrac)
-        return (sImg, gImg, center)
-    }
-
-    private static func buildBubbleShadowTemplate() -> (image: CGImage, center: CGRect, margin: CGFloat)? {
-        let sigma: CGFloat = 2.4
-        let offset: CGFloat = 5.0
-        let margin: CGFloat = 12.0
-        let barPt: CGFloat = 40.0
-        let corner: CGFloat = 18.0
-        let scale: CGFloat = 2.0
-        let outerPt = barPt + 2 * margin
-        let px = Int((outerPt * scale).rounded())
-        let tile = Tile(CGSize(width: outerPt, height: outerPt), scale: scale, cap: px)
-        guard let img = Self.shadowImage(tile: tile, bar: CGSize(width: barPt, height: barPt),
-                                         cornerRadius: corner, margin: margin, sigma: sigma,
-                                         offset: offset, opacity: 0.020, scale: scale) else { return nil }
-        let capFrac = (margin + corner + 1.0) / outerPt
-        let center = CGRect(x: capFrac, y: capFrac, width: 1 - 2 * capFrac, height: 1 - 2 * capFrac)
-        return (img, center, margin)
+        updateEdges(bubble: isBubble)
+        if withShadow { updateShadow(bubble: isBubble) }
     }
 
     private func updateEdges(bubble isBubble: Bool) {
@@ -449,8 +295,8 @@ import UIKit
                 }
                 if inside > 0 {
                     let depth = max(-distance, 0)
-                    let glowMul: CGFloat = isBubble ? (isDark ? 1.55 : 1.75) : 1.0
-                    let rimFactor: CGFloat = isBubble ? max(vertical, 0.38) : vertical
+                    let glowMul: CGFloat = isBubble ? (isDark ? 3.2 : 3.6) : 1.0
+                    let rimFactor: CGFloat = isBubble ? max(vertical, 0.45) : vertical
                     glowLevel = profile(glowProfile, at: depth) * rimFactor * inside * glowMul
                     if normalY < 0 {
                         let t = (depth - 33) / 18
