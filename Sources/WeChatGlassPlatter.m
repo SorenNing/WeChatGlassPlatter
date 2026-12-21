@@ -689,10 +689,13 @@ static void WGPClearToolBgNode(WGPBinding *tb, UIView *node, UIView *tool, int d
                           (node.layer.cornerRadius >= 8 || [node isKindOfClass:UICollectionViewCell.class] || [cn containsString:@"Quick"]));
         if (quickPill) {
             UIUserInterfaceStyle st = tool.traitCollection.userInterfaceStyle;
-            if (WGPHasVisibleFill(node)) {
-                node.backgroundColor = (st == UIUserInterfaceStyleDark)
-                    ? [UIColor colorWithWhite:1.0 alpha:0.14]
-                    : [UIColor colorWithWhite:1.0 alpha:0.35];
+            UIColor *pillFill = (st == UIUserInterfaceStyleDark)
+                ? [UIColor colorWithWhite:1.0 alpha:0.14]
+                : [UIColor colorWithWhite:1.0 alpha:0.32];
+            if (WGPHasVisibleFill(node)) node.backgroundColor = pillFill;
+            if ([node isKindOfClass:UICollectionViewCell.class]) {
+                UIView *cv = ((UICollectionViewCell *)node).contentView;
+                if (WGPHasVisibleFill(cv)) cv.backgroundColor = pillFill;
             }
             if ([node isKindOfClass:UIButton.class]) {
                 [(UIButton *)node setBackgroundImage:nil forState:UIControlStateNormal];

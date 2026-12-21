@@ -18,7 +18,7 @@ for token in ('[node isKindOfClass:WGPPlatter.class]', 'if (role != WGPBar || sl
     assert token in objc, token
 assert objc.count('[[WGPPlatter alloc]')==1 and objc.count('[[UIVisualEffectView alloc]')==1
 assert 'UIVisualEffectView(' not in swift and '@objc(WGPGlass)' in swift
-for token in ('materialForView:', 'drawOn:rect:radius:', 'detach', 'systemChromeMaterialLight','systemChromeMaterialDark', 'edgeImages(', 'shadowImage(', 'ngRimCoverage('): assert token in swift
+for token in ('materialForView:', 'drawOn:rect:radius:', 'detach', 'systemUltraThinMaterialLight','systemUltraThinMaterialDark', 'edgeImages(', 'shadowImage(', 'ngRimCoverage('): assert token in swift
 assert hashlib.sha256((base/'Vendor/GlassPlatter/GlassPlatterView.swift').read_bytes()).hexdigest() == '9a0daa5bb42a79b21cfab489edbe44d7e22297fc9646f073b844d5a54ae984d9'
 assert read('LICENSE') == read('Vendor/GlassPlatter/LICENSE') and read('Vendor/GlassPlatter/NOTICE').strip() in read('NOTICE')
 assert 'Author: Ning\n' in read('control') and 'Maintainer: Ning\n' in read('control')
