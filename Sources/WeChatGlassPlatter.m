@@ -785,12 +785,33 @@ static void WGPRefreshInputToolBackdrop(UIView *tool) {
         if ([fullImg isKindOfClass:UIImageView.class]) WGPClearImage(tb, (UIImageView *)fullImg);
         if (!fullImg.subviews.count) WGPFadeLeaf(tb, fullImg);
     }
-    [tb.glass drawOn:p rect:p.bounds radius:radius shadow:YES];
+    if (tool.clipsToBounds) tool.clipsToBounds = NO;
+    CGRect glassRect = CGRectMake(0, 1.0, p.bounds.size.width, p.bounds.size.height + 24.0);
+    [tb.glass drawOn:p rect:glassRect radius:radius shadow:YES];
+}
+
+static void WGPScanQuickPillButtons(UIView *node, UIView *tool, int depth) {
+    if (!node || depth <= 0 || node.hidden || node.alpha < 0.05 ||
+        [node isKindOfClass:WGPPlatter.class] || WGPExcluded(node)) return;
+    if (node != tool && ([node isKindOfClass:UIButton.class] || [node isKindOfClass:UICollectionViewCell.class])) {
+        CGRect r = [node convertRect:node.bounds toView:tool];
+        if (r.size.width >= 36 && r.size.width <= 145 &&
+            r.size.height >= 20 && r.size.height <= 42 &&
+            r.origin.y >= -4 && r.origin.y <= 52) {
+            WGPRefresh(node, WGPButton);
+            return;
+        }
+    }
+    if (node.subviews.count > 40) return;
+    for (UIView *sub in node.subviews) {
+        WGPScanQuickPillButtons(sub, tool, depth - 1);
+    }
 }
 
 static void WGPRefreshInputToolButtons(UIView *tool, UIView *editor) {
     if (!tool || !tool.window) return;
     WGPRefreshInputToolBackdrop(tool);
+    WGPScanQuickPillButtons(tool, tool, 6);
     const char *btnIvars[] = {"_inputModeChangeButton", "_expressionButton", "_attachmentButton"};
     BOOL hitIvar = NO;
     for (size_t i = 0; i < sizeof(btnIvars) / sizeof(btnIvars[0]); i++) {

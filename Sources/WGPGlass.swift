@@ -287,8 +287,15 @@ import UIKit
                 let near = ngRimCoverage(distance - 1, normalX: normalX, normalY: normalY)
                 let far = ngRimCoverage(distance - 2, normalX: normalX, normalY: normalY)
                 if isBubble {
-                    shadeAlpha = (near - inside) * (isDark ? (0.18 + 0.58 * side) : (0.18 + 0.22 * side))
-                        + (far - near) * (isDark ? (0.09 + 0.28 * side) : (0.09 + 0.11 * side))
+                    // Draw crisp bubble dark rim strictly INSIDE bounds [0..2.2px] so tight
+                    // cell/ancestor clipsToBounds on tall multi-line bubbles can never slice it off.
+                    if inside > 0 {
+                        let depth = max(-distance, 0)
+                        if depth < 2.2 {
+                            let rimW = max(0, 1.0 - depth / 2.2)
+                            shadeAlpha = rimW * (isDark ? (0.26 + 0.56 * side) : (0.26 + 0.30 * side)) * inside
+                        }
+                    }
                 } else {
                     shadeAlpha = (near - inside) * (isDark ? (0.24 + 0.68 * side) : (0.22 + 0.34 * side))
                         + (far - near) * (isDark ? (0.12 + 0.34 * side) : (0.11 + 0.17 * side))
@@ -297,14 +304,16 @@ import UIKit
                     let depth = max(-distance, 0)
                     let glowMul: CGFloat = isBubble ? (isDark ? 3.2 : 3.6) : (isDark ? 1.85 : 2.10)
                     let rimFactor: CGFloat = isBubble ? max(vertical, 0.45) : max(vertical, 0.32)
-                    glowLevel = profile(glowProfile, at: depth) * rimFactor * inside * glowMul
+                    let glowDepth: CGFloat = isBubble ? max(depth - 1.5, 0) : depth
+                    let glowGate: CGFloat = isBubble ? min(max((depth - 1.0) / 1.2, 0), 1) : 1.0
+                    glowLevel = profile(glowProfile, at: glowDepth) * rimFactor * inside * glowMul * glowGate
                     if normalY < 0 {
                         let t = (depth - 33) / 18
-                        shadeAlpha += (isBubble ? 0.022 : 0.032) * exp(-t * t) * normalY * normalY * inside
+                        shadeAlpha += (isBubble ? 0.026 : 0.032) * exp(-t * t) * normalY * normalY * inside
                     }
                     if normalX != 0 {
                         let t = depth / 35
-                        shadeAlpha += (isBubble ? 0.028 : 0.040) * exp(-t * t) * normalX * normalX * inside
+                        shadeAlpha += (isBubble ? 0.032 : 0.040) * exp(-t * t) * normalX * normalX * inside
                     }
                 }
                 let offset = (y * width + x) * 4
